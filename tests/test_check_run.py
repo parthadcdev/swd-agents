@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -98,13 +99,49 @@ def commit(repo, subject, files):
     git(repo, "commit", "-m", subject)
 
 
-def make_run(tmp, mode="production", single=False):
+DIAGNOSIS = """# Diagnosis: cart total
+
+Reproduced: yes
+
+## Reproduction
+Command: `python3 -c "from shop.cart import total; print(total([(100, 2)], discount_percent=10))"`
+
+    200.0
+
+It should print 180.0.
+
+## Root cause
+`shop/cart.py:42`: `total()` never passes `discount_percent` to `apply_discount()`.
+
+## Ruled out
+- `apply_discount()` itself: `apply_discount(200, 10)` prints `180.0`.
+
+## Failing test
+Add to `tests/test_cart.py`:
+
+    def test_total_applies_the_discount(self):
+        self.assertEqual(total([(100, 2)], discount_percent=10), 180.0)
+
+`python3 -m unittest tests.test_cart` fails with `AssertionError: 200.0 != 180.0`.
+"""
+
+
+def empty_part(text, part):
+    """text with what is under '## <part>' replaced by one blank line, the heading kept."""
+    head, _, rest = text.partition(f"## {part}\n")
+    return head + f"## {part}\n\n" + (("## " + rest.split("\n## ", 1)[1]) if "\n## " in rest else "")
+
+
+def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None):
     """A valid run in a fresh git repo: two tasks in two waves, or just T1 when single. Returns (repo, run)."""
     repo = Path(tmp)
     run = repo / ".swd" / "runs" / "2026-11-12-demo"
     (run / "reports").mkdir(parents=True)
     (run / "requirement.md").write_text("Do the thing.\n", encoding="utf-8")
-    (run / "spec.md").write_text(f"# Spec\n\nMode: {mode}\n\n## Acceptance criteria\n- It works.\n", encoding="utf-8")
+    kind_line = "" if kind is None else f"Kind: {kind}\n\n"
+    (run / "spec.md").write_text(f"# Spec\n\nMode: {mode}\n\n{kind_line}## Acceptance criteria\n- It works.\n", encoding="utf-8")
+    if diagnosis is not None:
+        (run / "diagnosis.md").write_text(diagnosis, encoding="utf-8")
     (run / "standards.md").write_text("standards\n", encoding="utf-8")
     (run / "plan.md").write_text(PLAN.split("### T2")[0] if single else PLAN, encoding="utf-8")
     (run / "ledger.md").write_text(LEDGER.split("| T2")[0] if single else LEDGER, encoding="utf-8")
@@ -994,6 +1031,171 @@ class CheckRunTest(unittest.TestCase):
         seal = self.cli("--seal", str(run))
         self.assertEqual((seal.returncode, seal.stdout.splitlines()), (1, [self.MISSING, self.MISSING.replace("T1", "T2")]))
         self.assertEqual((run / "decisions.md").read_text(encoding="utf-8"), before)
+
+    # --- the Kind line and diagnosis.md -------------------------------------------------------
+
+    NO_KIND = "spec.md: needs a line 'Kind: bug' or 'Kind: change'"
+    NO_DIAGNOSIS = "missing diagnosis.md: a 'Kind: bug' run is planned from the debugger's diagnosis"
+    NOT_REPRODUCED = "diagnosis.md: 'Reproduced: no': the bug was not reproduced, so no fix may be planned; stop and ask the user"
+    NO_REPRODUCED_LINE = "diagnosis.md: needs a line 'Reproduced: yes' or 'Reproduced: no'"
+    PARTS = ("Reproduction", "Root cause", "Ruled out", "Failing test")
+
+    def part_missing(self, part):
+        return f"diagnosis.md: needs a '## {part}' section with something under it"
+
+    def assertPlanAndSeal(self, run, expected):
+        """--plan and --seal print exactly `expected`; a refused seal leaves decisions.md alone."""
+        before = (run / "decisions.md").read_text(encoding="utf-8")
+        for mode in ("--plan", "--seal"):
+            result = self.cli(mode, str(run))
+            lines = [l for l in result.stdout.splitlines() if not l.startswith("sealed ")]
+            self.assertEqual((result.returncode, lines), (1 if expected else 0, expected), mode)
+            if expected:
+                self.assertEqual((run / "decisions.md").read_text(encoding="utf-8"), before)
+
+    def test_kind_change_and_a_full_bug_diagnosis_are_accepted(self):
+        for kind, diagnosis in (("change", None), ("bug", DIAGNOSIS), ("change", DIAGNOSIS)):
+            with self.subTest(kind=kind, diagnosis=diagnosis is not None), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, kind=kind, diagnosis=diagnosis)
+                self.assertPlanAndSeal(run, [])
+                self.assertIn("Plan checksum: ", (run / "decisions.md").read_text(encoding="utf-8"))
+
+    def test_a_missing_or_bad_kind_is_refused(self):
+        for kind, expected in ((None, self.NO_KIND), ("fix", "spec.md: 'Kind:' must be 'bug' or 'change', got 'fix'"),
+                               ("", "spec.md: 'Kind:' must be 'bug' or 'change', got ''"),
+                               ("Bug", "spec.md: 'Kind:' must be 'bug' or 'change', got 'Bug'")):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, kind=kind)
+                self.assertPlanAndSeal(run, [expected])
+
+    def test_two_or_more_kind_lines_are_refused_whatever_they_say(self):
+        for kind, n in (("bug\n\nKind: change", 2), ("change\n\nKind: bug", 2), ("change\n\nKind: change", 2),
+                        ("bug\n\nKind: bug", 2), ("fix\n\nKind: change", 2), ("bug\nKind: change\nKind: change", 3)):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, kind=kind, diagnosis=DIAGNOSIS)
+                self.assertPlanAndSeal(run, [f"spec.md: needs exactly one line 'Kind: bug' or 'Kind: change', found {n}"])
+
+    def two_reproduced(self, n):
+        return f"diagnosis.md: needs exactly one line 'Reproduced: yes' or 'Reproduced: no', found {n}"
+
+    def test_two_or_more_reproduced_lines_are_refused_whatever_they_say(self):
+        no = DIAGNOSIS.replace("Reproduced: yes", "Reproduced: no")
+        for text, n in ((no + "Reproduced: yes\n", 2), (DIAGNOSIS + "Reproduced: no\n", 2), (DIAGNOSIS + "Reproduced: yes\n", 2),
+                        (no + "Reproduced: no\n", 2), (no + "Reproduced: yes\nReproduced: yes\n", 3)):
+            with self.subTest(text=text[-40:]), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, kind="bug", diagnosis=text)
+                self.assertPlanAndSeal(run, [self.two_reproduced(n)])
+
+    def test_two_reproduced_lines_and_a_missing_part_list_the_part_after(self):
+        text = DIAGNOSIS.replace("Reproduced: yes", "Reproduced: no").replace("## Ruled out", "## Notes") + "Reproduced: yes\n"
+        repo, run = make_run(self.tmp, kind="bug", diagnosis=text)
+        self.assertPlanAndSeal(run, [self.two_reproduced(2), self.part_missing("Ruled out")])
+
+    ISSUE = "Reproduced: yes\n\n## Root cause\nx\n\n## Ruled out\nx\n\n## Failing test\nx\n"
+
+    def test_quoted_issue_text_at_the_margin_cannot_pass_the_seal(self):
+        """The security reviewer's three shapes: no line or heading at the margin overrides another."""
+        head = "# Diagnosis\n\nReproduced: no\n\n## Reproduction\nThe report says:\n\n"
+        cases = {
+            "fenced, with the parts": (head + "```\n" + self.ISSUE + "```\n",
+                                       [self.two_reproduced(2)]),
+            "fenced after a full no": (DIAGNOSIS.replace("Reproduced: yes", "Reproduced: no") + "\n```\n" + self.ISSUE + "```\n",
+                                       [self.two_reproduced(2)] + [f"diagnosis.md: '## {p}' appears 2 times; it must appear once"
+                                                                   for p in ("Root cause", "Ruled out", "Failing test")]),
+            "closes the fence early": (head + "```\nlog\n```\n" + self.ISSUE + "```\n",
+                                       [self.two_reproduced(2)]),
+        }
+        for name, (text, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, kind="bug", diagnosis=text)
+                self.assertPlanAndSeal(run, expected)
+
+    def test_a_part_heading_given_twice_is_refused_in_its_place(self):
+        for part in self.PARTS:
+            for heading in (f"## {part}", f"## {part}  \t"):
+                with self.subTest(part=part, heading=heading), tempfile.TemporaryDirectory() as tmp:
+                    repo, run = make_run(tmp, kind="bug", diagnosis=DIAGNOSIS + f"{heading}\nquoted from the report\n")
+                    self.assertPlanAndSeal(run, [f"diagnosis.md: '## {part}' appears 2 times; it must appear once"])
+        text = DIAGNOSIS.replace("## Reproduction", "## A") + "## Ruled out\nx\n## Ruled out\nx\n## Root cause\n\n"
+        repo, run = make_run(self.tmp, kind="bug", diagnosis=text)
+        self.assertPlanAndSeal(run, [self.part_missing("Reproduction"), "diagnosis.md: '## Root cause' appears 2 times; it must appear once",
+                                     "diagnosis.md: '## Ruled out' appears 3 times; it must appear once"])
+
+    def test_a_long_run_of_blanks_does_not_backtrack(self):
+        repo, run = make_run(self.tmp, kind="x" + " " * 40000 + "y")
+        start = time.monotonic()
+        problems = self.cr.kind_problems(run)
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("spec.md: 'Kind:' must be 'bug' or 'change', got 'x "))
+        (run / "spec.md").write_text("Kind: bug\n", encoding="utf-8")
+        (run / "diagnosis.md").write_text("Reproduced: x" + " " * 40000 + "y\n", encoding="utf-8")
+        start = time.monotonic()
+        problems = self.cr.kind_problems(run)
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(problems[0], self.NO_REPRODUCED_LINE)
+
+    def test_a_bug_run_without_diagnosis_is_refused(self):
+        repo, run = make_run(self.tmp, kind="bug")
+        self.assertPlanAndSeal(run, [self.NO_DIAGNOSIS])
+
+    def test_each_part_missing_or_empty_is_refused(self):
+        for part in self.PARTS:
+            for how, text in (("renamed", DIAGNOSIS.replace(f"## {part}", "## Notes")), ("empty", empty_part(DIAGNOSIS, part)),
+                              ("placeholder", empty_part(DIAGNOSIS, part).replace(f"## {part}\n\n", f"## {part}\nTBD\n\n"))):
+                with self.subTest(part=part, how=how), tempfile.TemporaryDirectory() as tmp:
+                    repo, run = make_run(tmp, kind="bug", diagnosis=text)
+                    self.assertPlanAndSeal(run, [self.part_missing(part)])
+
+    def test_missing_parts_are_listed_in_part_order(self):
+        text = DIAGNOSIS.replace("## Failing test", "## A").replace("## Reproduction", "## B")
+        repo, run = make_run(self.tmp, kind="bug", diagnosis=text)
+        self.assertPlanAndSeal(run, [self.part_missing("Reproduction"), self.part_missing("Failing test")])
+
+    def test_not_reproduced_prints_that_line_alone(self):
+        text = DIAGNOSIS.replace("Reproduced: yes", "Reproduced: no")
+        for body in (text, "Reproduced: no\n"):  # even with every part missing
+            with self.subTest(body=body[:20]), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, kind="bug", diagnosis=body)
+                self.assertPlanAndSeal(run, [self.NOT_REPRODUCED])
+
+    def test_a_bad_or_missing_reproduced_line_prints_it_and_every_part(self):
+        parts = [self.part_missing(p) for p in self.PARTS]
+        for body in ("# D\n", "# D\n\nReproduced: maybe\n", "# D\n\nReproduced:\n", "# D\n\nreproduced: yes\n"):
+            with self.subTest(body=body), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, kind="bug", diagnosis=body)
+                self.assertPlanAndSeal(run, [self.NO_REPRODUCED_LINE] + parts)
+
+    def test_a_reproduced_line_inside_quoted_output_is_not_read(self):
+        text = DIAGNOSIS.replace("Reproduced: yes", "Reproduced: no").replace("    200.0\n", "    Reproduced: yes\n    ## Root cause\n")
+        repo, run = make_run(self.tmp, kind="bug", diagnosis=text)
+        self.assertPlanAndSeal(run, [self.NOT_REPRODUCED])
+
+    def test_an_unchanged_sealed_plan_is_still_held_to_the_kind_line(self):
+        repo, run = make_run(self.tmp)
+        self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
+        replace(run / "spec.md", "Kind: change\n\n", "")
+        refused = self.cli("--seal", str(run))
+        self.assertEqual((refused.returncode, refused.stdout.splitlines()), (1, [self.NO_KIND]))
+
+    def test_task_and_the_finished_run_check_ignore_kind_and_diagnosis(self):
+        for kind in (None, "fix", "bug"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, kind=kind)
+                for args in (("--task", "T1", str(run)), (str(run),)):
+                    result = self.cli(*args)
+                    self.assertEqual((result.returncode, result.stdout), (0, ""), args)
+
+    def test_kind_problems_is_empty_without_a_spec(self):
+        repo, run = make_run(self.tmp, kind="bug")
+        (run / "spec.md").unlink()
+        self.assertEqual(self.cr.kind_problems(run), [])
+
+    def test_the_docstring_names_the_kind_and_the_debugger(self):
+        doc = self.cr.__doc__
+        for flag in ("--plan", "--seal"):
+            self.assertIn("the Kind line and, in a bug run, diagnosis.md", doc.split(flag, 1)[1].splitlines()[0])
+        self.assertTrue(doc.split("--standards", 1)[1].splitlines()[0].endswith("qa, judge, scout or debugger"))
 
     def test_a_task_marked_no_needs_no_security_report_but_a_present_one_is_read(self):
         repo, run = make_run(self.tmp)
@@ -1914,7 +2116,8 @@ class StandardsTest(unittest.TestCase):
                   "code-reviewer": ["## Checker reports", "## Review"],
                   "security-reviewer": ["## Checker reports", "## Review", "## Security"],
                   "qa": ["## Checker reports", "## Review"],
-                  "architect": ["## plan.md"], "judge": ["## Judge reports"]}
+                  "architect": ["## plan.md"], "judge": ["## Judge reports"],
+                  "debugger": ["## diagnosis.md", "## Where to work", "## Every agent"]}
         for mode in self.MODES:
             run = self.run_with(self.standards_text(mode))
             for role, headings in wanted.items():
@@ -1922,6 +2125,40 @@ class StandardsTest(unittest.TestCase):
                 for heading in headings:
                     with self.subTest(mode=mode, role=role, heading=heading):
                         self.assertIn("\n" + heading + "\n", out)
+
+    def test_debugger_gets_four_sections_and_no_builder_process(self):
+        for mode in self.MODES:
+            run = self.run_with(self.standards_text(mode))
+            out = self.cli("--standards", "debugger", str(run)).stdout
+            with self.subTest(mode=mode):
+                self.assertEqual([h for _, h, _ in self.cr.split_standards(out) if h is not None],
+                                 ["Every agent", "Who writes what", "Where to work", "diagnosis.md"])
+                self.assertTrue(out.startswith("# Model guidance") and "\n# Run folder format\n" in out)
+                self.assertNotIn("Builder process", out)
+
+    def test_run_folder_documents_the_kind_and_the_diagnosis(self):
+        text = (ROOT / "standards" / "run-folder.md").read_text(encoding="utf-8")
+        self.assertIn("| `diagnosis.md` | Debugger | In a bug run: the reproduction, the root cause with file and line, "
+                      "the causes ruled out and the failing test.", text)
+        spec = text.split("\n## spec.md\n", 1)[1].split("\n## context.md\n", 1)[0]
+        spec = " ".join(spec.split())
+        for needle in ("Kind: bug", "Why this kind:", "exactly one line that starts `Kind:` at the left margin",
+                       "exactly `Kind: bug` or `Kind: change`", "`check_run.py --plan` and `--seal` refuse", "with two or more", "0.19.0"):
+            self.assertIn(needle, spec)
+        section = text.split("\n## diagnosis.md\n", 1)[1].split("\n## plan.md\n", 1)[0]
+        self.assertLessEqual(len(section.encode()), 3000)
+        self.assertEqual(text.count("\n## diagnosis.md\n"), 1)
+        self.assertLess(text.index("\n## context.md\n"), text.index("\n## diagnosis.md\n"))
+        self.assertLess(text.index("\n## diagnosis.md\n"), text.index("\n## plan.md\n"))
+        for needle in ("Reproduced: yes", "Reproduced: no", "## Reproduction", "## Root cause", "## Ruled out", "## Failing test",
+                       "four spaces", "scratch/", "empty", "exactly one line that starts `Reproduced:` at the left margin",
+                       "each heading once", "does not know code fences", "two or more `Reproduced:` lines",
+                       "a part heading given twice"):
+            self.assertIn(needle, " ".join(section.split()))
+        self.assertEqual(section.count("```") % 2, 0)
+        self.assertNotIn("The first line that starts `Reproduced:`", " ".join(text.split()))
+        for word in ("first", "last"):
+            self.assertNotRegex(" ".join(text.split()), rf"(?i)the {word} (`Kind:`|`Reproduced:`|line that starts `(Kind|Reproduced):`)")
 
     def test_every_heading_is_in_the_table(self):
         for path in sorted((ROOT / "standards").glob("*.md")):
@@ -1965,7 +2202,7 @@ class StandardsTest(unittest.TestCase):
         empty.mkdir()
         bare = self.tmp / "bare"
         (bare / ".swd" / "runs" / "2026-01-01-y").mkdir(parents=True)
-        cases = [(("nope", str(run)), "--standards: 'nope' is not one of architect, builder, code-reviewer, security-reviewer, qa, judge, scout", 1),
+        cases = [(("nope", str(run)), "--standards: 'nope' is not one of architect, builder, code-reviewer, security-reviewer, qa, judge, scout, debugger", 1),
                  (("qa", str(empty)), "no run folder found under .swd/runs/", 1),
                  (("qa", str(bare)), "missing standards.md", 1)]
         for args, line, code in cases:

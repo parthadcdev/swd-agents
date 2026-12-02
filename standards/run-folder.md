@@ -17,6 +17,7 @@ report in `reports/` must say `Verdict: pass`.
 | `standards.md` | Principal | The engineering bar for this run, the model guidance, then this document |
 | `standards-judge.md` | Principal | The judge's part of `standards.md`, written with `check_run.py --standards judge` before a judge dispatch; the judge reads it in place of `standards.md` |
 | `context.md` | Scout | Where in the project the requirement lands: files, line ranges, what changes with them. Read by the architect |
+| `diagnosis.md` | Debugger | In a bug run: the reproduction, the root cause with file and line, the causes ruled out and the failing test. Read by the architect, the builder that fixes the root cause and its code reviewer |
 | `plan.md` | Architect | Outcome, design, contracts, test command, task list in waves |
 | `staffing.md` | Principal | The agent, model and effort for each task, for the reviews and for the final check |
 | `ledger.md` | Principal only | One row per task: status, role, attempt count |
@@ -79,6 +80,10 @@ Mode: production
 
 Why this mode: the repo is an existing library with users.
 
+Kind: bug
+
+Why this kind: the report says `total()` ignores the discount, which a command shows.
+
 ## What will be built
 A `total()` function in `shop/cart.py`.
 
@@ -90,7 +95,13 @@ A `total()` function in `shop/cart.py`.
 - Tax is applied after the discount.
 ```
 
-The mode line is exactly `Mode: prototype` or `Mode: production`.
+The mode line is exactly `Mode: prototype` or `Mode: production`. `spec.md`
+has exactly one line that starts `Kind:` at the left margin, and it is
+exactly `Kind: bug` or `Kind: change`. `check_run.py --plan` and `--seal`
+refuse a `spec.md` without it, with two or more, or with another value,
+and, for `Kind: bug`, a missing, unreproduced or incomplete `diagnosis.md`.
+The check of a finished run does not, so a run from before 0.19.0 still
+checks clean; one sealed again gets the line first.
 
 ## context.md
 
@@ -107,6 +118,69 @@ entry per file, no approach and no tasks:
 - Why: the spec adds total() to the cart.
 - Changes with it: tests/test_cart.py, README.md
 ```
+
+## diagnosis.md
+
+The debugger writes it in a bug run, before anything is planned. It has
+exactly one line that starts `Reproduced:` at the left margin,
+`Reproduced: yes` or `Reproduced: no`, then four parts, each heading once:
+
+```markdown
+# Diagnosis: cart total
+
+Reproduced: yes
+
+## Reproduction
+Command: `python3 -c "from shop.cart import total; print(total([(100, 2)], discount_percent=10))"`
+
+    200.0
+
+It should print 180.0.
+
+## Root cause
+`shop/cart.py:42`: `total()` never passes `discount_percent` to `apply_discount()`.
+
+## Ruled out
+- `apply_discount()` itself: `apply_discount(200, 10)` prints `180.0`.
+
+## Failing test
+Add to `tests/test_cart.py`:
+
+    def test_total_applies_the_discount(self):
+        self.assertEqual(total([(100, 2)], discount_percent=10), 180.0)
+
+`python3 -m unittest tests.test_cart` fails with `AssertionError: 200.0 != 180.0`.
+```
+
+When the bug was not reproduced, `Reproduced: no` and `## Reproduction`
+with every command tried and what it printed; no other part:
+
+```markdown
+# Diagnosis: cart total
+
+Reproduced: no
+
+## Reproduction
+Tried `python3 -c "from shop.cart import total; print(total([(100, 2)], discount_percent=10))"`:
+
+    180.0
+```
+
+`## Failing test` says where the test goes in the project, its text, the
+command that runs it and how it fails now. Everything quoted, output and
+the bug report's own words alike, is indented four spaces. The checker
+does not know code fences, so a quoted line at the margin that starts
+`## ` or `Reproduced:` counts, and a second `Reproduced:` line or part
+heading is refused. A part is empty when the text under its heading is
+empty or a placeholder such as `TBD`; a missing heading counts the same.
+Files the debugger needs go under `scratch/`, never in the worktree.
+
+`--plan` and `--seal` print, in this order, a line for: no `Kind:` line,
+two or more, or another value; `missing diagnosis.md`; `Reproduced: no`
+when it is the only such line (this line alone: stop and ask the user);
+no valid `Reproduced:` line, or two or more `Reproduced:` lines whatever
+they say; then, for each part in order, a part heading given twice or
+more, or else the part missing or empty.
 
 ## plan.md
 

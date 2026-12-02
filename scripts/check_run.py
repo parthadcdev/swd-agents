@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Validate an swd run folder.
 
-    python3 check_run.py --plan <run_dir>      check spec.md, plan.md and the 'Conductor:' line only (before the gate)
-    python3 check_run.py --seal <run_dir>      check the plan, the 'Plan judged:' line, staffing.md and, on a conductor other than Fable 5.2, the Fable judge's line and, in a run /swd:queue started, the judge's own verdict that the plan holds, then record the checksums of the plan and of staffing.md in decisions.md
+    python3 check_run.py --plan <run_dir>      check spec.md, plan.md, the Kind line and, in a bug run, diagnosis.md and the 'Conductor:' line only (before the gate)
+    python3 check_run.py --seal <run_dir>      check the plan, the Kind line and, in a bug run, diagnosis.md, the 'Plan judged:' line, staffing.md and, on a conductor other than Fable 5.2, the Fable judge's line and, in a run /swd:queue started, the judge's own verdict that the plan holds, then record the checksums of the plan and of staffing.md in decisions.md
     python3 check_run.py --task T1 <run_dir>   check a returned task's changes before review and, in a run /swd:queue started, a sealed plan
     python3 check_run.py <run_dir>             check a finished run (a sealed run is not asked for '## Outcome'; an unsealed one is) and, in a run /swd:queue started, a sealed plan
     python3 check_run.py --finish <run_dir>    check the run was delivered and cleaned up
     python3 check_run.py --slice <who> <run_dir>   print one role's part of plan.md: builder:T1, review:T1, review:final or qa
-    python3 check_run.py --standards <role> <run_dir>   print one role's part of standards.md: architect, builder, code-reviewer, security-reviewer, qa, judge or scout
+    python3 check_run.py --standards <role> <run_dir>   print one role's part of standards.md: architect, builder, code-reviewer, security-reviewer, qa, judge, scout or debugger
     python3 check_run.py --cap                 print how many agents may work at once, from SWD_PARALLEL or total memory (no run folder)
     python3 check_run.py --codegraph <path>     print whether the project has a code graph (a .codegraph/ directory and codegraph on PATH); runs nothing, writes nothing
 
@@ -115,6 +115,49 @@ def trust_problems(tasks):
             problems.append(f"plan.md: {task['id']} is missing '- Trust boundary:'; write '- Trust boundary: no' or '- Trust boundary: yes (<what it touches>)'")
         elif value != "no" and not TRUST_VALUE_RE.fullmatch(value):
             problems.append(f"plan.md: {task['id']} '- Trust boundary:' must be 'no' or 'yes (<what it touches>)', got '{value}'")
+    return problems
+
+
+# No [ \t]* beside the group: that form backtracks quadratically on a long run of blanks.
+KIND_RE = re.compile(r"^Kind:(.*)$", re.M)
+REPRODUCED_RE = re.compile(r"^Reproduced:(.*)$", re.M)
+DIAGNOSIS_PARTS = ("Reproduction", "Root cause", "Ruled out", "Failing test")
+
+
+def kind_problems(run_dir):
+    """The 'Kind:' line of spec.md and, for 'Kind: bug', a reproduced and complete diagnosis.md. Only --plan and --seal call it.
+
+    Every margin line counts and none overrides another: quoted issue text must not outvote the debugger's own line."""
+    spec = read(run_dir / "spec.md")
+    if spec is None:
+        return []  # check_plan reports it
+    kinds = [k.strip(" \t") for k in KIND_RE.findall(spec)]
+    if not kinds:
+        return ["spec.md: needs a line 'Kind: bug' or 'Kind: change'"]
+    if len(kinds) > 1:
+        return [f"spec.md: needs exactly one line 'Kind: bug' or 'Kind: change', found {len(kinds)}"]
+    if kinds[0] not in ("bug", "change"):
+        return [f"spec.md: 'Kind:' must be 'bug' or 'change', got '{kinds[0]}'"]
+    if kinds[0] == "change":
+        return []
+    text = read(run_dir / "diagnosis.md")
+    if text is None:
+        return ["missing diagnosis.md: a 'Kind: bug' run is planned from the debugger's diagnosis"]
+    reproduced = [r.strip(" \t") for r in REPRODUCED_RE.findall(text)]
+    if reproduced == ["no"]:
+        return ["diagnosis.md: 'Reproduced: no': the bug was not reproduced, so no fix may be planned; stop and ask the user"]
+    if len(reproduced) > 1:
+        problems = [f"diagnosis.md: needs exactly one line 'Reproduced: yes' or 'Reproduced: no', found {len(reproduced)}"]
+    else:
+        problems = [] if reproduced == ["yes"] else ["diagnosis.md: needs a line 'Reproduced: yes' or 'Reproduced: no'"]
+    found = sections(text)
+    headings = [line[3:].strip() for line in text.splitlines() if line.startswith("## ")]  # the key sections() uses
+    for part in DIAGNOSIS_PARTS:
+        n = headings.count(part)
+        if n > 1:
+            problems.append(f"diagnosis.md: '## {part}' appears {n} times; it must appear once")
+        elif found.get(part, "").strip().lower() in PLACEHOLDERS | {""}:
+            problems.append(f"diagnosis.md: needs a '## {part}' section with something under it")
     return problems
 
 
@@ -785,8 +828,8 @@ def slice_main(who, path):
 
 
 CONTEXT_LIMIT = 16000  # bytes of the scout's context.md as stored
-STANDARDS_ROLES = ("architect", "builder", "code-reviewer", "security-reviewer", "qa", "judge", "scout")
-_W = tuple(r for r in STANDARDS_ROLES if r != "scout")
+STANDARDS_ROLES = ("architect", "builder", "code-reviewer", "security-reviewer", "qa", "judge", "scout", "debugger")
+_W = tuple(r for r in STANDARDS_ROLES if r not in ("scout", "debugger"))
 _RC = ("architect", "builder", "code-reviewer", "security-reviewer", "qa")
 _CHECKERS = ("code-reviewer", "security-reviewer", "qa")
 STANDARDS_SECTIONS = {
@@ -794,10 +837,11 @@ STANDARDS_SECTIONS = {
     ("models", "Every agent"): STANDARDS_ROLES,
     ("models", "The principal: model and effort for each dispatch"): ("judge",),
     ("run-folder", "Who writes what"): STANDARDS_ROLES,
-    ("run-folder", "Where to work"): _RC + ("scout",),
+    ("run-folder", "Where to work"): _RC + ("scout", "debugger"),
     ("run-folder", "spec.md"): ("architect", "judge"),
     ("run-folder", "plan.md"): ("architect",) + _CHECKERS + ("judge",),
     ("run-folder", "context.md"): ("architect", "scout"),
+    ("run-folder", "diagnosis.md"): ("debugger", "architect", "builder"),
     **{("run-folder", h): () for h in ("ledger.md", "activity.md", "decisions.md", "staffing.md", "Feedback reports and triage")},
     ("run-folder", "Builder reports"): ("builder",) + _CHECKERS,
     ("run-folder", "Checker reports"): _CHECKERS + ("judge",),
@@ -909,7 +953,7 @@ def main(argv=None):
         # A plan unchanged since its last seal (one sealed before 0.18.0, say) is not held to the trust line.
         seals = SEAL_RE.findall(read(run_dir / "decisions.md") or "")
         trust = [] if seals and seals[-1] == plan_checksum(run_dir, missing="") else trust_problems(load_plan(run_dir)[0])
-        problems = (check_plan(run_dir) + trust + check_conductor(run_dir) + check_finish_choice(run_dir)
+        problems = (check_plan(run_dir) + kind_problems(run_dir) + trust + check_conductor(run_dir) + check_finish_choice(run_dir)
                     + check_staffing(run_dir) + check_judge(run_dir, unattended=unattended))
         if not problems:
             print(f"sealed plan.md: {seal_plan(run_dir)}")
@@ -917,7 +961,7 @@ def main(argv=None):
     elif args.task:
         problems = unsealed + check_task(run_dir, repo_dir, args.task)
     elif args.plan:
-        problems = check_plan(run_dir) + trust_problems(load_plan(run_dir)[0]) + check_conductor(run_dir)
+        problems = check_plan(run_dir) + kind_problems(run_dir) + trust_problems(load_plan(run_dir)[0]) + check_conductor(run_dir)
         size = (run_dir / "context.md").stat().st_size if (run_dir / "context.md").is_file() else 0
         if size > CONTEXT_LIMIT:
             problems.append(f"context.md: {size} bytes, over the limit of {CONTEXT_LIMIT}; send the scout back to shorten it")

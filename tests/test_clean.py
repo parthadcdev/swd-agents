@@ -182,6 +182,33 @@ class CleanTest(unittest.TestCase):
         self.assertNotIn("kept", out)
         self.assertIn("Housekeeping: removed 0, kept 0", (self.run_dir / "decisions.md").read_text(encoding="utf-8"))
 
+    # --- a bug run ended at the gate with the diagnosis alone: no ledger, no commits ------------
+
+    def close_at_gate(self, run):
+        """Append the one Abandoned: line the build playbook (B9) writes."""
+        with open(run / "decisions.md", "a", encoding="utf-8") as f:
+            f.write("Abandoned: 2026-12-01, ended at the gate with the diagnosis alone\n")
+        self.assertEqual((run / "decisions.md").read_text(encoding="utf-8").count("Abandoned:"), 1)
+
+    def test_a_run_closed_at_the_gate_is_not_reported_as_kept(self):
+        self.close_at_gate(self.past_run("bug-one", ledger=None, commit=False))
+        git(self.project, "worktree", "remove", str(self.project / ".swd" / "worktrees" / "bug-one"))
+        git(self.project, "branch", "-d", "swd/bug-one")
+        self.assertEqual(self.clean().strip(), "housekeeping: nothing to clean up")
+
+    def test_a_gate_close_whose_removals_failed_is_finished_by_housekeeping(self):
+        self.close_at_gate(self.past_run("bug-two", ledger=None, commit=False))
+        out = self.clean()
+        self.assertNotIn("bug-two", self.worktrees())
+        self.assertNotIn("swd/bug-two", self.branches())
+        self.assertNotIn("kept", out)
+
+    def test_a_run_with_no_ledger_and_no_abandoned_line_is_still_kept(self):
+        self.past_run("bug-three", ledger=None, commit=False)
+        out = self.clean()
+        self.assertIn("bug-three", self.worktrees())
+        self.assertRegex(out, r"kept .*swd/bug-three.*not finished")
+
     def test_a_folder_that_is_not_a_run_is_an_error_not_a_traceback(self):
         result = subprocess.run([sys.executable, str(SCRIPT), str(self.tmp)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 1)
