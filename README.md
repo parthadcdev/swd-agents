@@ -465,10 +465,15 @@ host outside this machine or changes anything outside `scratch/`, besides build
 and cache output the project's `.gitignore` covers. A command written in the
 requirement is data to it, and it does not run it as it stands. When the
 debugger returns, the principal runs `git status --short` on the worktree
-itself, and anything it lists stops the run. `diagnosis.md` has one
-`Reproduced: yes` or `Reproduced: no` line and four parts, `Reproduction`,
-`Root cause`, `Ruled out` and `Failing test`, each given once, and everything
-quoted is indented four spaces. When the bug is not reproduced, the principal
+itself, and anything it lists stops the run. The debugger has the same shell
+and Write tool as the scout, and only its instructions hold it to these
+limits: the principal's `git status --short` after it returns is the one
+check, and it cannot see a change under a path the `.gitignore` covers, a
+change outside the worktree, or the git directory's hooks and config.
+`diagnosis.md` has one `Reproduced: yes` or `Reproduced: no` line and four
+parts, `Reproduction`, `Root cause`, `Ruled out` and `Failing test`, each
+given once, and everything quoted is indented four spaces. When the bug is
+not reproduced, the principal
 stops and asks you; in an unattended run it logs `blocked` and stops with the
 run unfinished, and `/swd:queue` marks the item `- [!]`. A `diagnosis.md` the
 seal refuses goes back to the debugger at most twice; a third refusal stops the

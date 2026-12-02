@@ -4066,6 +4066,13 @@ DOC_019_ENTRY = (
     "`check_run.py --standards` takes `debugger`",
     "`standards/run-folder.md` has a new `## diagnosis.md` section",
 )
+# Only the README says this: a user must not take the debugger's limits as enforced (final security review).
+DOC_019_README = (
+    "The debugger has the same shell and Write tool as the scout, and only its instructions hold it to "
+    "these limits: the principal's `git status --short` after it returns is the one check, and it cannot "
+    "see a change under a path "
+    "the `.gitignore` covers, a change outside the worktree, or the git directory's hooks and config.",
+)
 # Where each NEEDLES_019 text is placed, by the first letter of its ID (B is the build playbook).
 PLACES_019 = {
     "D": ("agents/debugger.md",),
@@ -4242,6 +4249,10 @@ class DiagnosisRoute019Test(unittest.TestCase):
         for needle in DOC_019_ENTRY:
             with self.subTest(file="CHANGELOG.md 0.19.0", needle=needle):
                 self.assertIn(needle, entry)
+        for needle in DOC_019_README:
+            with self.subTest(file="README.md", needle=needle[:50]):
+                self.assertIn(needle, paragraph)
+                self.assertLess(paragraph.index("anything it lists stops the run"), paragraph.index(needle))
         for line in changelog.split("\n## 0.19.0\n", 1)[1].split("\n## ", 1)[0].splitlines():
             with self.subTest(file="CHANGELOG.md 0.19.0", heading=line[:40]):
                 self.assertFalse(line.startswith("## "), line)
@@ -4251,7 +4262,7 @@ class DiagnosisRoute019Test(unittest.TestCase):
         raw_entry = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## 0.19.0\n", 1)[1]
         raw_entry = raw_entry.split("\n## ", 1)[0]
         docs = [(DOC_019 + DOC_019_ENTRY, "CHANGELOG.md", raw_entry),
-                (DOC_019, "README.md", (ROOT / "README.md").read_text(encoding="utf-8"))]
+                (DOC_019 + DOC_019_README, "README.md", (ROOT / "README.md").read_text(encoding="utf-8"))]
         texts = [(NEEDLES_019[key], path, (ROOT / path).read_text(encoding="utf-8")) for key, path in placed]
         texts += [(needle, name, raw) for needles, name, raw in docs for needle in needles]
         for needle, path, raw in texts:
