@@ -55,6 +55,11 @@ Finish: pr
   5.2, the run's own judging, from the start of the run, amendments after
   the gate included. The first rejection goes back to the architect as
   before.
+- A bug run (`Kind: bug`) stops as blocked, and the item is marked `- [!]`,
+  when the debugger cannot reproduce the bug, changes the worktree, or writes a
+  `diagnosis.md` the seal still refuses after two send-backs. A reproduced bug
+  goes on to its fix: nobody is at the gate to end the run with the diagnosis
+  alone.
 - The queue runs one item at a time, so it adds nothing to the cap. Each
   run learns the cap in its own Preflight and keeps to it. `SWD_PARALLEL`
   set where the queue starts reaches every run.

@@ -220,7 +220,8 @@ every comment, the ones marked `(TypeSafe not reachable) ` included.
    `Explore code with:` line. The builder's and the reviewers' briefs, and a
    re-plan's brief to the architect, always have the
    `Read the standards with:` line, as the build
-   playbook's **The team.** says. Follow dispatches no scout.
+   playbook's **The team.** says. Follow dispatches no scout and no debugger:
+   a failing check on a pull request is already a reproduction.
    Test-first, the `check_run.py --task` check, the reviews for the run's
    mode (with their `Read the plan with:` lines) and the commit all work exactly as in the build playbook's Fix
    loop. Set the Agent tool's `model` and `effort` on every dispatch, as
@@ -276,6 +277,9 @@ every comment, the ones marked `(TypeSafe not reachable) ` included.
    0.18.0 has no `- Trust boundary:` lines, its tasks get both reviewers,
    and the seal needs the lines when its plan is amended: have the
    architect add the line to every task in the same amendment.
+   A run from before 0.19.0 has no `Kind:` line in `spec.md`, and the seal
+   refuses it: add `Kind: change` below its `Mode:` line, with one sentence
+   saying why, before you seal it again.
 4. **Keep the records.** Update the ledger and log every dispatch, verdict
    and commit with `<python> <plugin>/scripts/swd-log.py`, as the build
    playbook shows. When the fixes are in, log `done` again and

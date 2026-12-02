@@ -173,6 +173,7 @@ absolute paths, and run git for the run as `git -C <work> ...`.
 types:
 
 - Scouts: `swd:scout`
+- Diagnoses: `swd:debugger`
 - Designs: `swd:architect`
 - Builders: `swd:generalist-engineer`, `swd:backend-engineer`,
   `swd:frontend-engineer`, `swd:database-engineer`, `swd:devops-engineer`,
@@ -199,12 +200,18 @@ Briefs also have a line
 which prints only that agent's part of `standards.md`: `<role>` is
 `builder` for a builder, `qa` for QA, and the agent's own name otherwise.
 It goes in every brief to the architect, a builder (`builder`), the code
-reviewer, the security reviewer, QA (`qa`) and the scout. The judge's brief
-has no `Read the standards with:` line, because the judge has no shell.
+reviewer, the security reviewer, QA (`qa`), the scout and the debugger. The
+judge's brief has no `Read the standards with:` line, because the judge has
+no shell.
 Before each judge dispatch, write the judge's part of the standards to the
 run folder with
 `<python> <plugin>/scripts/check_run.py --standards judge <run> > <run>/standards-judge.md`;
 the judge reads that file in place of `standards.md`.
+In a bug run, every brief to the architect also has a line
+`Diagnosis: <run>/diagnosis.md`, and so do the brief to the builder of the task
+the plan's `Fixes the root cause:` line names (in quick mode, `T1`) and the
+brief to that task's code reviewer: its own review in production mode, the
+final code review in prototype and quick mode.
 When the last `Code graph:` line in `decisions.md` starts
 `Code graph: yes (`, every brief to the architect, a builder, the code
 reviewer or the security reviewer also has a line
@@ -216,6 +223,8 @@ there is no such line, no brief has it. QA's brief and the judge's never
 have it.
 The scout's brief has the `Explore code with:` line when the briefs to the
 architect, builders and reviewers do.
+The debugger's brief has the `Explore code with:` line when the briefs to
+the architect, builders and reviewers do.
 
 **The cap.** The cap is the most agents you have working at the same
 time, set from the machine's total memory so that a run does not exhaust a
@@ -349,7 +358,8 @@ Work through the sections below in order.
 3. If `.swd/findings.md` exists, read it. When the requirement is about one
    of its open items, quote that item in `requirement.md`.
 4. Write `<run>/spec.md`: what will be built, `## Acceptance criteria` that
-   QA can check by running the software, and `## Assumptions`.
+   QA can check by running the software, and `## Assumptions`. Its `Mode:`
+   and `Kind:` lines follow, under Delivery mode.
 
 ## Delivery mode
 
@@ -373,6 +383,13 @@ Judge what outcome the user needs, and choose the mode that serves it.
 
 Write the mode line in `spec.md` with one sentence saying why. The user can
 change it at the gate.
+
+**The kind.** Below the mode line, write `Kind: bug` when the requirement
+reports a bug: something the software does that it should not, or does not
+do that it should, which a command can show. Write `Kind: change` for
+anything else, with one sentence saying why. The user can change it at the
+gate. Every new run has the line, and the seal refuses a `spec.md` without
+it.
 
 Then write the run's standards file from the standard for that mode:
 
@@ -423,7 +440,31 @@ until you do. The plan has not changed, so this seal needs no new
 
 ## Design
 
-1. **The scout.** Before the architect, in production and prototype mode,
+1. **The debugger.** In a run whose `spec.md` says `Kind: bug`, in every mode,
+   dispatch `swd:debugger` on `opus` first: before the scout and the architect,
+   and in quick mode before you write the plan. Not for an amendment or a
+   re-plan. It writes `<run>/diagnosis.md` and changes nothing in the worktree.
+   Each time it returns, run `git -C <work> status --short` yourself: anything
+   it prints is a blocker, and you go no further. Then run
+   `<python> <plugin>/scripts/check_run.py --plan <run>` and act only on a line
+   that starts `diagnosis.md:` or `missing diagnosis.md`: send it back to the
+   debugger, at most twice, except the `Reproduced: no` line. A `diagnosis.md`
+   still refused after the second send-back is a blocker too. On a blocker,
+   show the user what `git status` listed or the refusal lines, and ask. In an
+   unattended run, log it with
+   `<python> <plugin>/scripts/swd-log.py <run> blocked the debugger changed the worktree` or
+   `<python> <plugin>/scripts/swd-log.py <run> blocked diagnosis.md was refused three times`,
+   say that in one line, and stop, leaving the run unfinished.
+
+   **When the bug is not reproduced**, `diagnosis.md` says `Reproduced: no`.
+   Stop: do not plan a fix from a hypothesis. Show the user what the debugger
+   tried and ask. With more to go on from them, dispatch the debugger again
+   with it; they may also change the kind to `change`, or end the run with the
+   diagnosis alone as the Gate says. In an unattended run, log it with
+   `<python> <plugin>/scripts/swd-log.py <run> blocked the bug was not reproduced`,
+   say that in one line, and stop, leaving the run unfinished.
+
+   **The scout.** Before the architect, in production and prototype mode,
    when the project already has code
    (`git -C <work> ls-tree --name-only HEAD` lists an entry other than
    `.gitignore` and `.swd`), dispatch `swd:scout` on `sonnet`. Not in quick
@@ -471,8 +512,11 @@ until you do. The plan has not changed, so this seal needs no new
    to the architect, whatever the verdict. Does the `## Outcome` section,
    taken as the finished result, satisfy every acceptance criterion? Do
    the tasks' `- Outcome:` lines add up to it, with nothing in it that no
-   task produces? Does it show the result, or only describe it? Is each
-   task's `- Trust boundary:` line right for the files it may change and
+   task produces? Does it show the result, or only describe it?
+   In a bug run, does the plan fix the root cause `diagnosis.md` names, and
+   does the task its `Fixes the root cause:` line names take the
+   diagnosis's failing test as its test and run it in its `- Check:`?
+   Is each task's `- Trust boundary:` line right for the files it may change and
    what the spec asks of it? A `no` on a task that touches a trust boundary
    (authentication, permissions, secrets, input that reaches a query or a
    shell, payments) means the plan does not hold.
@@ -556,8 +600,11 @@ until you do. The plan has not changed, so this seal needs no new
 ## Gate
 
 Show the user a short summary: what will be built, the acceptance criteria,
-the delivery mode, the plan's `## Outcome` as the plan shows it, the tasks by
-wave, and the `staffing.md` table.
+the delivery mode, the kind, the plan's `## Outcome` as the plan shows it,
+the tasks by wave, and the `staffing.md` table.
+In a bug run the summary also shows, from `diagnosis.md`, the reproduction
+(its command and output) and the root cause, and the model and effort the
+debugger ran on.
 
 Say which model you are running on, and the models the reminder
 accepts; you would have stopped under **Your model** on any other. The
@@ -571,6 +618,25 @@ If the mode changes, rewrite the `Mode:` line in `spec.md`, write
 `standards.md` again from the new mode's standard, and send the architect
 back to revise the plan for it; then re-check, judge and staff the plan
 again (Design steps 2 to 5).
+
+If the kind changes, rewrite the `Kind:` line in `spec.md`. To `bug`:
+dispatch the debugger (Design step 1), then send the architect back with the
+`Diagnosis:` line (in quick mode, write the plan again yourself), and
+re-check, judge and staff the plan again (Design steps 2 to 5). To `change`:
+no brief has the `Diagnosis:` line from then on, and the plan stands unless
+the user asks for changes.
+
+**Ending with the diagnosis alone.** In a bug run the user can end the run here
+with the diagnosis alone and no fix. Append
+`Abandoned: <today's date>, ended at the gate with the diagnosis alone` to
+`decisions.md`, move to the project folder (`cd <project folder>`, as a command
+of its own), then run `git worktree remove .swd/worktrees/<short-name>` and
+`git branch -d swd/<short-name>`. If either is refused, tell the user and leave
+it; never use `-D`. Nothing is sealed and no ledger is written. `diagnosis.md`
+stays in `<run>`: give the user its path and stop. The run is not offered for
+resuming, and later housekeeping prints no `kept` line for it. An unattended
+run never ends here: nobody is at the gate, so a reproduced bug goes on to its
+fix.
 
 With the summary, ask how the result should be delivered when the run
 passes, and append the answer to `decisions.md` as one of these lines:
@@ -846,6 +912,8 @@ recorded as a `Finding:` line, is not open.
   line included, and ask for a root-cause re-plan, with the
   `- Trust boundary:` line on every task, done tasks included. Check the amended plan with `<python> <plugin>/scripts/check_run.py --plan <run>`, then judge the amended plan (with the Fable judge first when you are not on Fable 5.2), staff and seal it as the Gate describes, add any new
   tasks to the ledger, and build them.
+  In a bug run the re-plan's brief keeps the `Diagnosis:` line, and the
+  re-plan does not dispatch the debugger.
   A task the re-plan adds in place of a task that failed starts on the
   model the failed task had reached, not on `sonnet` again.
 - **If the re-planned work also fails**, give it one fix. If it still
@@ -1056,7 +1124,10 @@ merging and pushing a branch that was left for them.
    holds it to the `review` and `final` rows and the floor. A run from
    before 0.18.0 has no `- Trust boundary:` lines: its tasks get both
    reviewers, and when its plan is amended the amendment adds the line to
-   every task, because the seal needs it. Run
+   every task, because the seal needs it.
+   A run from before 0.19.0 has no `Kind:` line in `spec.md`, and the seal
+   refuses it: before you seal it again, add `Kind: change` below its
+   `Mode:` line with one sentence saying why. Run
    `<python> <plugin>/scripts/check_run.py --cap` again and append its line
    to `decisions.md`, because the machine or `SWD_PARALLEL` may have
    changed. Run `<python> <plugin>/scripts/check_run.py --codegraph <run>`

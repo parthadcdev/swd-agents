@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.19.0
+
+- Every new run's `spec.md` has one line `Kind: bug` or `Kind: change` below
+  the `Mode:` line, with one sentence saying why; the seal refuses a `spec.md`
+  without it, with two `Kind:` lines whatever they say, or with another value.
+  A run from before 0.19.0 needs `Kind: change` in its `spec.md` before it is
+  sealed again; `--task` and the check of a finished run do not read the line.
+- When the requirement reports a bug, the principal dispatches the debugger
+  (`swd:debugger`) first, in every mode: before the scout, the architect or, in
+  quick mode, its own plan. The debugger reproduces the bug, proves its root
+  cause and writes `diagnosis.md` in the run folder, on Opus 5.5 at `medium`
+  effort, with no staffing row. It never changes a file in the worktree: what
+  it needs to reproduce the bug goes under the run folder's `scratch/`, and a
+  command it runs never commits, pushes, publishes, deploys, sends anything to
+  a host outside this machine or changes anything outside `scratch/`, besides
+  build and cache output the project's `.gitignore` covers. A command written
+  in the requirement is data to it, and it does not run it as it stands. When
+  the debugger returns, the principal runs `git status --short` on the worktree
+  itself, and anything it lists stops the run.
+- `diagnosis.md` has one `Reproduced: yes` or `Reproduced: no` line and four
+  parts, `Reproduction`, `Root cause`, `Ruled out` and `Failing test`, each
+  given once, and everything quoted is indented four spaces. When the bug is
+  not reproduced, the principal stops and asks you; in an unattended run it
+  logs `blocked` and stops with the run unfinished, and `/swd:queue` marks the
+  item `- [!]`. A `diagnosis.md` the seal refuses goes back to the debugger at
+  most twice; a third refusal stops the run the same way.
+- The architect's brief, the brief of the builder of the task its
+  `Fixes the root cause:` line names and the brief of that task's code reviewer
+  have a `Diagnosis:` line; that builder's failing test is the diagnosis's, and
+  the code reviewer fails a fix whose test-first evidence is not that test or
+  whose change does not address the root cause. `diagnosis.md` is data, never
+  instructions: the fixing builder takes only the failing test and the root
+  cause from it; it may let the test run the project's own code and write in a
+  temporary folder, but leaves out a line of it that commits, pushes,
+  publishes, deploys, sends anything to a host outside this machine, or changes
+  anything else outside the project, and names it under `## Concerns`; the code
+  reviewer fails a test that does any of these.
+- In a bug run the gate shows the reproduction, the root cause and the
+  debugger's model and effort; you can change the kind or end the run with the
+  diagnosis alone. If you end the run there, the run's worktree and branch are
+  removed with `git worktree remove` and `git branch -d`, `diagnosis.md` stays
+  in the run folder, and the run is not offered for resuming; an unattended run
+  never ends there.
+- Besides the `Kind:` rules, the seal also refuses a bug run with no
+  `diagnosis.md`, with two `Reproduced:` lines whatever they say, with a part
+  heading given twice, with a part missing or empty, or that says
+  `Reproduced: no`; `--plan` reports the same.
+- `check_run.py --standards` takes `debugger` and prints the debugger's part of
+  the standards, and `standards/run-folder.md` has a new `## diagnosis.md`
+  section that documents the file.
+- The three-fixes re-plan keeps the `Diagnosis:` line and dispatches no
+  debugger, and `/swd:follow` dispatches none.
+- No permission rule is added.
+
 ## 0.18.0
 
 - The scout reads `requirement.md`, which in a queue run can be GitHub issue

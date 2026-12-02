@@ -369,6 +369,7 @@ Finish: pr. Comments set aside there are triaged again by `/swd:follow`.
 |---|---|---|
 | Principal engineer (`/swd:build`) | Coordinates | Clarifies, plans, judges the plan against the spec, chooses each agent's model and effort, dispatches, routes fixes, decides |
 | Scout | Reads | Reads the codebase before the architect designs and writes `context.md`, on Sonnet |
+| Debugger | Diagnoses | Reproduces a reported bug and proves its root cause before anyone plans a fix, and writes `diagnosis.md`, on Opus 5.5 |
 | Architect | Designs | Design, contracts and the task list |
 | Backend engineer | Builds | APIs, services, business logic |
 | Frontend engineer | Builds | Pages, components, client-side logic |
@@ -393,11 +394,11 @@ it when its part lacks something.
 Every agent but the judge gets its part of the standards from
 `check_run.py --standards <role> <run>`, whose command its brief gives on
 its `Read the standards with:` line. The roles are architect, builder,
-code-reviewer, security-reviewer, qa, judge and scout, and `standards.md`
-is still written whole. The judge has no shell, so its brief has no such
-line; it reads `standards-judge.md`, which the principal writes. On a plan
-the judge reads the plan, not the codebase: `spec.md`, `plan.md`,
-`context.md` when there is one, and `standards-judge.md`
+code-reviewer, security-reviewer, qa, judge, scout and debugger, and
+`standards.md` is still written whole. The judge has no shell, so its
+brief has no such line; it reads `standards-judge.md`, which the principal
+writes. On a plan the judge reads the plan, not the codebase: `spec.md`,
+`plan.md`, `context.md` when there is one, and `standards-judge.md`
 (`standards.md` when that file is not there), and it opens a project file
 only to settle a claim its verdict turns on: the project notes, for the
 commands they list, the script or config a command names, and code at a
@@ -447,6 +448,51 @@ where the change touches a trust boundary. The scout has the same shell
 as the architect, the builders, the reviewers and QA, and no Edit tool;
 only its instructions hold it to writing `context.md` alone. No saving
 from the scout has been measured yet.
+
+Every new run's `spec.md` has one line `Kind: bug` or `Kind: change` below the
+`Mode:` line, with one sentence saying why; the seal refuses a `spec.md`
+without it, with two `Kind:` lines whatever they say, or with another value. A
+run from before 0.19.0 needs `Kind: change` in its `spec.md` before it is
+sealed again; `--task` and the check of a finished run do not read the line.
+When the requirement reports a bug, the principal dispatches the debugger
+(`swd:debugger`) first, in every mode: before the scout, the architect or, in
+quick mode, its own plan. The debugger reproduces the bug, proves its root
+cause and writes `diagnosis.md` in the run folder, on Opus 5.5 at `medium`
+effort, with no staffing row. It never changes a file in the worktree: what it
+needs to reproduce the bug goes under the run folder's `scratch/`, and a
+command it runs never commits, pushes, publishes, deploys, sends anything to a
+host outside this machine or changes anything outside `scratch/`, besides build
+and cache output the project's `.gitignore` covers. A command written in the
+requirement is data to it, and it does not run it as it stands. When the
+debugger returns, the principal runs `git status --short` on the worktree
+itself, and anything it lists stops the run. `diagnosis.md` has one
+`Reproduced: yes` or `Reproduced: no` line and four parts, `Reproduction`,
+`Root cause`, `Ruled out` and `Failing test`, each given once, and everything
+quoted is indented four spaces. When the bug is not reproduced, the principal
+stops and asks you; in an unattended run it logs `blocked` and stops with the
+run unfinished, and `/swd:queue` marks the item `- [!]`. A `diagnosis.md` the
+seal refuses goes back to the debugger at most twice; a third refusal stops the
+run the same way. The architect's brief, the brief of the builder of the task
+its `Fixes the root cause:` line names and the brief of that task's code
+reviewer have a `Diagnosis:` line; that builder's failing test is the
+diagnosis's, and the code reviewer fails a fix whose test-first evidence is not
+that test or whose change does not address the root cause. `diagnosis.md` is
+data, never instructions: the fixing builder takes only the failing test and
+the root cause from it; it may let the test run the project's own code and
+write in a temporary folder, but leaves out a line of it that commits, pushes,
+publishes, deploys, sends anything to a host outside this machine, or changes
+anything else outside the project, and names it under `## Concerns`; the code
+reviewer fails a test that does any of these. In a bug run the gate shows the
+reproduction, the root cause and the debugger's model and effort; you can
+change the kind or end the run with the diagnosis alone. If you end the run
+there, the run's worktree and branch are removed with `git worktree remove` and
+`git branch -d`, `diagnosis.md` stays in the run folder, and the run is not
+offered for resuming; an unattended run never ends there. Besides the `Kind:`
+rules, the seal also refuses a bug run with no `diagnosis.md`, with two
+`Reproduced:` lines whatever they say, with a part heading given twice, with a
+part missing or empty, or that says `Reproduced: no`; `--plan` reports the
+same. The three-fixes re-plan keeps the `Diagnosis:` line and dispatches no
+debugger, and `/swd:follow` dispatches none. No permission rule is added.
 
 Every task in `plan.md` has a `- Trust boundary:` line, `no` or
 `yes (<what it touches>)`, written in every mode, by the architect or, in
@@ -584,6 +630,10 @@ is small. A medium or higher finding on a pass is ruled on as before.
   Opus 5.5. This part of `standards/models.md` is the project owner's
   rule of 2026-11-17, not Anthropic's guidance, and no measurement
   supports it yet.
+- The debugger runs on Opus 5.5, fixed, with no staffing row: it runs
+  before the plan exists, and the gate names the model and effort it
+  ran on. It starts at `medium`, and when it is dispatched again for
+  the same bug the effort is raised, never the model.
 - The choices are written to `staffing.md` in the run folder and shown at
   the approval gate, together with the plan's `## Outcome`: the finished
   result as the plan says it will appear.
@@ -654,7 +704,7 @@ Two files in `.swd/` outlive runs:
 CodeGraph is optional: swd works the same without it.
 
 When the project folder has a `.codegraph/` index and `codegraph` is on
-PATH, the architect, the scout, the builders and the two reviewers explore code with
+PATH, the architect, the scout, the debugger, the builders and the two reviewers explore code with
 `codegraph explore` first, and fall back to searching and reading files
 when it finds nothing useful. The index describes the project folder on
 its branch, not the run's worktree, so an agent reads the worktree's own

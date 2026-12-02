@@ -40,6 +40,11 @@ table to look up.
 
 - **The scout runs on `sonnet`, fixed, with no staffing row.** You
   still choose the effort.
+- **The debugger runs on `opus`, fixed, with no staffing row.** Start
+  it at `medium`, as for the architect, and raise the effort, never
+  the model, when it is dispatched again for the same bug. It runs
+  before the plan exists; the gate names the model and effort it ran
+  on.
 - **Know what every agent runs on.** Subagents can be most of a run's
   cost. Set the model and the effort explicitly on every dispatch, and
   never leave either to a default.
