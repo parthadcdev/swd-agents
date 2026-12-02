@@ -164,6 +164,8 @@ Reproduced: no
 Tried `python3 -c "from shop.cart import total; print(total([(100, 2)], discount_percent=10))"`:
 
     180.0
+
+Also tried 0 and 100 percent: both correct. The report's steps could not be made to fail.
 ```
 
 `## Failing test` says where the test goes in the project, its text, the

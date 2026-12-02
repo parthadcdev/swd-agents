@@ -2156,6 +2156,12 @@ class StandardsTest(unittest.TestCase):
                        "a part heading given twice"):
             self.assertIn(needle, " ".join(section.split()))
         self.assertEqual(section.count("```") % 2, 0)
+        # the two examples of plan.md's Outcome, each a whole fenced block
+        not_reproduced = ("# Diagnosis: cart total\n\nReproduced: no\n\n## Reproduction\n"
+                          "Tried `python3 -c \"from shop.cart import total; print(total([(100, 2)], discount_percent=10))\"`:\n\n"
+                          "    180.0\n\nAlso tried 0 and 100 percent: both correct. The report's steps could not be made to fail.\n")
+        for example in (DIAGNOSIS, not_reproduced):
+            self.assertIn("```markdown\n" + example + "```\n", section)
         self.assertNotIn("The first line that starts `Reproduced:`", " ".join(text.split()))
         for word in ("first", "last"):
             self.assertNotRegex(" ".join(text.split()), rf"(?i)the {word} (`Kind:`|`Reproduced:`|line that starts `(Kind|Reproduced):`)")
