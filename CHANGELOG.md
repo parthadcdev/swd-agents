@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.20.0
+
+- With nothing stored, a project accepts Fable 5.2 or Opus 5.5 to conduct swd
+  runs. `/swd:conductor fable` holds a project to Fable 5.2 alone, as every
+  project was by default before. `/swd:conductor` with nothing stored reports
+  `opus`, and the hook's reminder says the principal runs on Fable 5.2 or
+  Opus 5.5; the reminder no longer says `(conductor setting: opus)`.
+- A folder reads `opus` only when its own entry and the entry of every folder
+  above it are missing or hold `opus`, and an entry that is not a regular
+  file holding `opus`, or a session whose folder the hook is not told, reads
+  as `fable`. A folder set to `fable` holds every folder under it to Fable 5.2
+  alone, whatever is stored for that folder. The setting binds a folder as
+  the session names it: a link to it, or its path in another letter case, is
+  another key, which reads as `opus` unless it or a folder above it holds
+  another setting.
+- `/swd:conductor opus` under a folder set to `fable` stores `opus` and says
+  the folder is still held to Fable 5.2 alone. The hook stores an entry by
+  writing a temporary file and renaming it onto the entry. A failed store
+  leaves the old entry in place.
+- By default a switch between Fable 5.2 and Opus 5.5 goes through and one to
+  any other model is still cancelled while swd mode is on (`/swd:off` lets it
+  through). Under `fable` the rule is as in 0.9.0.
+- `/swd:queue` starts each run with `--model opus` by default and
+  `--model fable` in a project set to `fable`, reading the setting for the
+  project folder as given and as resolved and taking `fable` when either is.
+  An unattended run on Opus 5.5 still needs the Fable judge's verdict that
+  the plan holds.
+- The build and follow playbooks accept both models unless the reminder names
+  Fable 5.2 alone, and both when there is no reminder; a stop waits for
+  `/model fable` or `/model opus`, and only `/model fable` under `fable`.
+- Stored entries are not migrated: a project with nothing stored moves from
+  Fable 5.2 alone to both models, and `/swd:conductor fable` keeps the old
+  rule while the hook's reminder reaches the principal. In a session where
+  swd mode is off, or where the hook does not run or prints nothing, the
+  principal sees no reminder and accepts Opus 5.5 too, even under `fable`.
+  Before 0.20.0 a principal with no reminder accepted Fable 5.2 alone.
+
 ## 0.19.0
 
 - Every new run's `spec.md` has one line `Kind: bug` or `Kind: change` below

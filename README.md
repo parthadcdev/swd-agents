@@ -224,9 +224,11 @@ session, use swd mode:
 
 ## Which model conducts
 
-The principal, the conductor of every run, runs on Fable 5.2 by
-default. `/swd:conductor` lets Opus 5.5 conduct too, project by
-project, for example when your Fable 5.2 quota is low:
+The principal, the conductor of every run, runs on Fable 5.2 or Opus 5.5,
+whichever the session is on. With nothing stored, a project accepts
+Fable 5.2 or Opus 5.5, so a low Fable 5.2 quota needs no setting.
+`/swd:conductor fable` holds a project to Fable 5.2 alone, project by
+project:
 
 ```
 /swd:conductor opus
@@ -234,32 +236,43 @@ project, for example when your Fable 5.2 quota is low:
 /swd:conductor
 ```
 
-The first lets Fable 5.2 or Opus 5.5 conduct runs in this project, the
-second lets only Fable 5.2 (the default), and the third shows the
-current setting. Type it yourself in a session in the project. The
-reply's first line says what the hook did, such as
-`swd conductor: set to opus`, and its second line which models may
+The first stores `opus`, which accepts the same two models as nothing
+stored, the second holds the project to Fable 5.2 alone, and the third
+shows the current setting. Type it yourself in a session in the project.
+The reply's first line says what the hook did, such as
+`swd conductor: set to fable`, and its second line which models may
 conduct and in which folder:
-`Fable 5.2 or Opus 5.5 may conduct swd runs in /work/p, its .swd/worktrees included.`
+`Fable 5.2 may conduct swd runs in /work/p, its .swd/worktrees included.`
 Any value other than `fable` or `opus` is refused and stores nothing:
 the reply starts `swd conductor: refused, still <current setting>`.
+The hold by `fable` works while the hook's reminder reaches the
+principal, which learns the setting only from that reminder. In a
+session where swd mode is off, or where the hook does not run or prints
+nothing, the principal sees no reminder and accepts Opus 5.5 too, even
+under `fable`.
 
 - The setting is kept per project in `~/.claude/swd-conductor/`, one
   file per project, named by a hash of the project's folder.
   It applies in that folder and in the run worktrees under its
-  `.swd/worktrees/`. A session started in another folder, a subfolder
-  of the project included, has its own setting, which is `fable` until
-  you set it there, so type the command in the folder you start Claude
-  Code in for the project. It is kept until you change it.
+  `.swd/worktrees/`. A folder set to `fable` holds every folder under it
+  to Fable 5.2 alone, whatever is stored for that folder. A session
+  started in any other folder reads `opus` until you set it there, so
+  type the command in the folder you start Claude Code in for the
+  project. The setting binds a folder as the session names it: a link to
+  it, or its path in another letter case, is another key, which reads as
+  `opus` unless it or a folder above it holds another setting. The hook
+  stores it by writing a temporary file and renaming it onto the entry,
+  so a failed store leaves the old entry in place. It is kept until you
+  change it.
 - The hook stores it only for a command you type, and reads no file in
   your project to decide it, so no file in a repository you clone
-  changes it by what it says. An entry the hook cannot read counts as
-  `fable`. Code that runs as you can still change it, such as an
-  agent's command or the project's own tests run by the team: it can
-  run the hook or write the file directly. Setup's deny rules refuse
-  the plain ways of running the hook by name, but they are not a hard
-  boundary, and no rule covers writing the file (see First time in a
-  project).
+  changes it by what it says. Only a missing entry reads as `opus`; an
+  entry the hook cannot read counts as `fable`. Code that runs as you
+  can still change it, such as an agent's command or the project's own
+  tests run by the team: it can run the hook or write the file
+  directly. Setup's deny rules refuse the plain ways of running the
+  hook by name, but they are not a hard boundary, and no rule covers
+  writing the file (see First time in a project).
 - Each run records the model it is conducted on in its `decisions.md`,
   as `Conductor: Fable 5.2` or `Conductor: Opus 5.5`.
 
@@ -553,33 +566,34 @@ is small. A medium or higher finding on a pass is ruled on as before.
 
 ## Models
 
-- The principal runs on Fable 5.2, or on Fable 5.2 or Opus 5.5 in a
-  project set to `opus` (see Which model conducts).
+- The principal runs on Fable 5.2 or Opus 5.5, or on Fable 5.2 alone in a
+  project set to `fable` (see Which model conducts).
   `/swd:build` and `/swd:follow` no longer ask for a model: the
   session's model conducts, at high effort, so start the session on an
-  accepted model (`/model fable`, or `/model opus` where the setting
-  allows it). While swd mode is on, the hook's reminder on every
-  message tells the principal which models the setting accepts; with
-  no reminder it accepts only Fable 5.2. On any other model the
+  accepted model (`/model fable`, or `/model opus` unless the setting
+  holds the project to Fable 5.2 alone). While swd mode is on, the hook's
+  reminder on every message tells the principal which models the setting
+  accepts; with no reminder both are accepted, even in a project set to
+  `fable`. On any other model the
   principal does no work: it checks its model at the start of every
   turn and before every action that changes anything outside its reply
   (a commit, a merge or a push, for example), says which model it is
-  on, and waits for you to run `/model fable` and send a message (or
-  `/model opus`, where the setting is `opus`). So with the default
-  setting a session on another model is stopped on the first turn;
+  on, and waits for you to run `/model fable` or `/model opus` and send
+  a message (only `/model fable` under `fable`). So a session on
+  another model is stopped on the first turn;
   in 0.9.0 the skill's own `model: fable` ran that turn on Fable 5.2.
   The hook below covers only a switch you or a client ask for. Every
-  automatic way off Fable 5.2, or off Opus 5.5 under `opus` (an
-  automatic fallback after a flagged request, a fallback model chain
+  automatic way off an accepted model (an automatic fallback after a
+  flagged request, a fallback model chain
   such as `--fallback-model`, or a model served under a gateway model
   id the hook does not recognise), is covered by the principal's own
   check, not by the hook.
 - While swd mode is on in the session, a hook cancels a `/model`
   switch away from the models the project's setting accepts, and says
   why; run `/swd:off` to switch anyway. Under `fable` that is any
-  switch away from Fable 5.2, as in 0.9.0. Under `opus` a switch
-  between Fable 5.2 and Opus 5.5 is allowed either way, and a switch
-  from either to any other model is cancelled with
+  switch away from Fable 5.2, as in 0.9.0. By default, and under
+  `opus`, a switch between Fable 5.2 and Opus 5.5 is allowed either
+  way, and a switch from either to any other model is cancelled with
   `swd: this session stays on Fable 5.2 or Opus 5.5, because the principal of this project runs on them and swd mode is on in this session. To switch anyway, run /swd:off.`
   The hook reads no file
   in your project, so a repository you
@@ -617,8 +631,8 @@ is small. A medium or higher finding on a pass is ruled on as before.
   principal writes, so it cannot show that the judge was dispatched.
   On Fable 5.2 there is no judge.
 - `/swd:queue` starts every run with the model the project's conductor
-  setting gives: `--model fable`, or `--model opus` under `opus`, and
-  prints it before each run. Under `opus` it starts on Opus 5.5 rather
+  setting gives: `--model opus`, or `--model fable` under `fable`, and
+  prints it before each run. By default it starts on Opus 5.5 rather
   than on Fable 5.2 with a fallback, because `--fallback-model` does
   not switch on a rate-limit or usage-limit error. It ignores a
   `Model:` line.

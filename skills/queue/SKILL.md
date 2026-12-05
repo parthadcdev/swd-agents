@@ -34,12 +34,14 @@ Finish: pr
 - `Finish:` is `pr` (the default), `merge-push` or `branch`, for every item.
 - A `Model:` line, which earlier versions read, is ignored. Every run
   starts with the model the project's conductor setting
-  (`/swd:conductor`) gives: `--model fable`, the default, or
-  `--model opus`. The principal does no work on a model the setting
-  does not accept. Under `opus` a run starts on Opus 5.5, not on
-  Fable 5.2 with a fallback, because `--fallback-model` does not switch
-  on a rate-limit or usage-limit error, so a run out of Fable quota
-  would not fall back. The script prints
+  (`/swd:conductor`) gives: `--model opus`, the default, or
+  `--model fable`. With nothing stored, a project accepts Fable 5.2 or
+  Opus 5.5, and `/swd:conductor fable` holds a project to Fable 5.2 alone.
+  The principal does no work on a model the setting does not accept. By
+  default a run starts on Opus 5.5, not on Fable 5.2 with a fallback,
+  because `--fallback-model` does not switch on a rate-limit or
+  usage-limit error, so a run out of Fable quota would not fall back. The
+  script prints
   `starting with --model <model>: <item>` before each run, and one line
   when it ignores a `Model:` line.
 - Every run the queue starts is unattended, and the queue marks it so

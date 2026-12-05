@@ -1,6 +1,6 @@
 ---
 name: conductor
-description: Set or read which models may conduct swd runs in this project, fable (the default, Fable 5.2 alone) or opus (Fable 5.2 or Opus 5.5). Use when the user runs /swd:conductor, /swd:conductor fable or /swd:conductor opus.
+description: Set or read which models may conduct swd runs in this project, opus (the default, Fable 5.2 or Opus 5.5) or fable (Fable 5.2 alone). Use when the user runs /swd:conductor, /swd:conductor fable or /swd:conductor opus.
 disable-model-invocation: true
 ---
 
@@ -29,10 +29,12 @@ project, its `.swd/worktrees` included, and why when nothing was stored.
   tell the user the hook could not store the setting and that it is still
   the one that line names.
 - If the hook's line for this message is `swd conductor: fable` or
-  `swd conductor: opus`, that is the current setting: `fable` lets only
-  Fable 5.2 conduct here, `opus` lets Fable 5.2 or Opus 5.5. Tell the user
-  which, and that `/swd:conductor fable` or `/swd:conductor opus` changes
-  it.
+  `swd conductor: opus`, that is the current setting: `opus`, which a
+  project with nothing stored reads as, lets Fable 5.2 or Opus 5.5 conduct
+  and `fable` lets only Fable 5.2 conduct here. Tell the user which. With
+  nothing stored, a project accepts Fable 5.2 or Opus 5.5, and
+  `/swd:conductor fable` holds a project to Fable 5.2 alone; say so, and
+  that `/swd:conductor fable` or `/swd:conductor opus` changes the setting.
 - If the hook's line for this message begins
   `swd: the swd plugin needs Python`, the hook ran but found no Python 3.9
   or later. Tell the user nothing was read or changed, and that
