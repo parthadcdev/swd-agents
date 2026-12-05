@@ -89,8 +89,8 @@ class QueueTest(unittest.TestCase):
         if os.name == "nt":
             self.skipTest(NO_STUBS)
 
-    def work(self, *args, **env):
-        result = subprocess.run([sys.executable, str(SCRIPT), *args, str(self.project)], capture_output=True, text=True,
+    def work(self, *args, project=None, **env):
+        result = subprocess.run([sys.executable, str(SCRIPT), *args, str(project or self.project)], capture_output=True, text=True,
                                 env={**self.env, **env}, encoding="utf-8")
         self.assertNotIn("Traceback", result.stderr)
         return result
@@ -104,7 +104,7 @@ class QueueTest(unittest.TestCase):
         self.assertIn("Add item_count to the cart", result.stdout)
         self.assertIn("#12", result.stdout)
         self.assertNotIn("Already done earlier", result.stdout)
-        self.assertIn("finish: branch, model: fable", result.stdout)
+        self.assertIn("finish: branch, model: opus", result.stdout)
         self.assertNotIn("ignoring", result.stdout)
         self.assertEqual(self.prompts(), [])
 
@@ -130,7 +130,7 @@ class QueueTest(unittest.TestCase):
     def test_every_run_is_marked_unattended_with_its_model(self):
         self.env.pop("SWD_UNATTENDED", None)
         self.assertEqual(self.work().returncode, 0)
-        self.assertEqual(self.unattended(), ["fable\n"] * 3)
+        self.assertEqual(self.unattended(), ["opus\n"] * 3)
 
     @stubbed
     def test_under_opus_every_run_is_marked_unattended_on_opus(self):
@@ -162,6 +162,8 @@ class QueueTest(unittest.TestCase):
         self.assertIn("SWD_UNATTENDED set to that model", doc)
         self.assertIn("check_run.py", doc)
         self.assertNotIn("SWD_UNATTENDED=1", doc)
+        self.assertIn("`--model opus` by default, `--model fable` where the setting is `fable`", doc)
+        self.assertNotIn("`--model fable` by default", doc)
 
     @stubbed
     def test_an_issue_item_carries_the_issue_text_and_asks_for_a_closing_reference(self):
@@ -187,27 +189,13 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(len(self.prompts()), 2)
         self.assertIn("- [ ] never started", self.queue.read_text(encoding="utf-8"))
 
-    IGNORED = "ignoring 'Model: sonnet' in .swd/queue.md: every run starts with --model fable"
+    IGNORED = "ignoring 'Model: sonnet' in .swd/queue.md: every run starts with --model opus"
 
     @stubbed
-    def test_every_run_starts_on_fable_without_a_model_line(self):
+    def test_every_run_starts_on_opus_without_a_model_line(self):
         result = self.work()
         self.assertNotIn("ignoring", result.stdout)
         args = [p.read_text(encoding="utf-8") for p in sorted(self.stub.glob("args-*.txt"))]
-        self.assertEqual(len(args), 3)
-        for line in args:
-            self.assertIn("--model fable", line)
-        self.assertEqual(result.stdout.splitlines(), [
-            "starting with --model fable: Add item_count to the cart", "- [x] Add item_count to the cart — swd/item-1",
-            "starting with --model fable: #12", "- [x] #12 — swd/item-2",
-            "starting with --model fable: Add a changelog", "- [x] Add a changelog — swd/item-3"])
-
-    @stubbed
-    def test_under_opus_every_run_starts_with_model_opus_and_says_so_before_it_starts(self):
-        self.set_conductor("opus")
-        result = self.work()
-        self.assertEqual(result.returncode, 0)
-        args = self.runs_args()
         self.assertEqual(len(args), 3)
         for line in args:
             self.assertIn("--model opus", line)
@@ -217,11 +205,27 @@ class QueueTest(unittest.TestCase):
             "starting with --model opus: #12", "- [x] #12 — swd/item-2",
             "starting with --model opus: Add a changelog", "- [x] Add a changelog — swd/item-3"])
 
-    def test_dry_run_under_opus_names_opus(self):
-        self.set_conductor("opus")
+    @stubbed
+    def test_under_fable_every_run_starts_with_model_fable_and_says_so_before_it_starts(self):
+        self.set_conductor("fable")
+        result = self.work()
+        self.assertEqual(result.returncode, 0)
+        args = self.runs_args()
+        self.assertEqual(len(args), 3)
+        for line in args:
+            self.assertIn("--model fable", line)
+            self.assertNotIn("opus", line)
+        self.assertEqual(result.stdout.splitlines(), [
+            "starting with --model fable: Add item_count to the cart", "- [x] Add item_count to the cart — swd/item-1",
+            "starting with --model fable: #12", "- [x] #12 — swd/item-2",
+            "starting with --model fable: Add a changelog", "- [x] Add a changelog — swd/item-3"])
+
+    def test_dry_run_names_opus_by_default_and_fable_under_fable(self):
         result = self.work("--dry-run")
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.splitlines()[0], "3 open items, finish: branch, model: opus")
+        self.set_conductor("fable")
+        self.assertEqual(self.work("--dry-run").stdout.splitlines()[0], "3 open items, finish: branch, model: fable")
         self.assertEqual(self.prompts(), [])
 
     def test_setting_fable_again_gives_fable(self):
@@ -229,18 +233,18 @@ class QueueTest(unittest.TestCase):
         self.set_conductor("fable")
         self.assertIn("finish: branch, model: fable", self.work("--dry-run").stdout)
 
-    def test_another_project_under_the_same_home_stays_on_fable(self):
+    def test_another_project_under_the_same_home_has_its_own_setting(self):
         other = self.project.parent / "other"
         (other / ".swd").mkdir(parents=True)
         (other / ".swd" / "queue.md").write_text("- [ ] one\n", encoding="utf-8")
-        self.set_conductor("opus", other)
-        self.assertIn("finish: branch, model: fable", self.work("--dry-run").stdout)
+        self.set_conductor("fable", other)
+        self.assertIn("finish: branch, model: opus", self.work("--dry-run").stdout)
         other_run = subprocess.run([sys.executable, str(SCRIPT), "--dry-run", str(other)], capture_output=True, text=True,
                                    env=self.env, encoding="utf-8")
-        self.assertIn("finish: pr, model: opus", other_run.stdout, other_run.stderr)
+        self.assertIn("finish: pr, model: fable", other_run.stdout, other_run.stderr)
 
-    def test_a_model_line_under_opus_is_ignored_naming_opus(self):
-        self.set_conductor("opus")
+    def test_a_model_line_under_fable_is_ignored_naming_fable(self):
+        self.set_conductor("fable")
         self.queue.write_text("Model: sonnet\n\n- [ ] one\n", encoding="utf-8")
         for args in (("--dry-run",), ()):
             if not args:
@@ -248,10 +252,26 @@ class QueueTest(unittest.TestCase):
             with self.subTest(args=args):
                 stdout = self.work(*args).stdout
                 self.assertTrue(stdout.startswith(
-                    "ignoring 'Model: sonnet' in .swd/queue.md: every run starts with --model opus\n"), stdout)
+                    "ignoring 'Model: sonnet' in .swd/queue.md: every run starts with --model fable\n"), stdout)
+        self.assertEqual(len(self.runs_args()), 1)
         for line in self.runs_args():
-            self.assertIn("--model opus", line)
+            self.assertIn("--model fable", line)
             self.assertNotIn("sonnet", line.replace(str(ROOT), ""))
+
+    def test_the_queue_reads_fable_through_a_link_or_its_target(self):
+        link = self.project.parent / "link"
+        try:
+            os.symlink(self.project, link, target_is_directory=True)
+        except OSError:
+            self.skipTest("this platform cannot create a symlink here")
+        self.set_conductor("fable", link)   # stored under the link's text, as a session started there would
+        self.assertEqual(self.work("--dry-run", project=link).stdout.splitlines()[0],
+                         "3 open items, finish: branch, model: fable")
+        for entry in (self.home / ".claude" / "swd-conductor").iterdir():
+            entry.unlink()
+        self.set_conductor("fable")   # stored under the resolved folder
+        self.assertEqual(self.work("--dry-run", project=link).stdout.splitlines()[0],
+                         "3 open items, finish: branch, model: fable")
 
     def test_the_queue_leaves_no_compiled_copy_of_the_hook(self):
         # Setup denies running the hook by name; a .pyc beside it would be a way round that.
@@ -269,21 +289,21 @@ class QueueTest(unittest.TestCase):
 
     def test_the_setting_is_read_for_the_resolved_folder_the_runs_start_in(self):
         # The setting is stored under the resolved folder; `.` or a `..` path must still find it.
-        self.set_conductor("opus")
+        self.set_conductor("fable")
         for given, cwd in ((".", self.project), (str(self.project / ".." / "project"), None)):
             with self.subTest(given=given):
                 result = subprocess.run([sys.executable, str(SCRIPT), "--dry-run", given], cwd=cwd, capture_output=True,
                                         text=True, env=self.env, encoding="utf-8")
                 self.assertNotIn("Traceback", result.stderr)
-                self.assertEqual(result.stdout.splitlines()[0], "3 open items, finish: branch, model: opus")
+                self.assertEqual(result.stdout.splitlines()[0], "3 open items, finish: branch, model: fable")
 
     def test_a_hook_that_cannot_be_loaded_stops_the_queue_before_anything_else(self):
-        # Never a silent fall back to fable: that would ignore the stored opus without a word.
+        # Never a silent fall back to the default: that would ignore the stored fable without a word.
         plugin = self.project.parent / "plugin"
         for part in ("scripts/swd-queue.py", "scripts/check_run.py"):
             (plugin / part).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / part, plugin / part)
-        self.set_conductor("opus")
+        self.set_conductor("fable")
         self.queue.write_text("Model: sonnet\n\n- [ ] one\n", encoding="utf-8")
         before = self.queue.read_bytes()
         for broken in (None, "def conductor_setting(\n"):
@@ -316,14 +336,14 @@ class QueueTest(unittest.TestCase):
         args = [p.read_text(encoding="utf-8") for p in sorted(self.stub.glob("args-*.txt"))]
         self.assertEqual(len(args), 2)
         for line in args:
-            self.assertIn("--model fable", line)
+            self.assertIn("--model opus", line)
             self.assertNotIn("sonnet", line.replace(str(ROOT), ""))
 
-    def test_dry_run_says_a_model_line_is_ignored_and_names_fable(self):
+    def test_dry_run_says_a_model_line_is_ignored_and_names_opus(self):
         self.queue.write_text("Model: sonnet\n\n- [ ] one\n- [ ] two\n", encoding="utf-8")
         result = self.work("--dry-run")
         self.assertEqual(result.stdout.splitlines()[:2],
-                         [self.IGNORED, "2 open items, finish: pr, model: fable"])
+                         [self.IGNORED, "2 open items, finish: pr, model: opus"])
         self.assertEqual(result.stdout.count(self.IGNORED), 1)
         self.assertEqual(self.prompts(), [])
 
@@ -343,7 +363,7 @@ class QueueTest(unittest.TestCase):
         args = self.runs_args()
         self.assertEqual(len(args), 2)
         for line in args:
-            self.assertIn("--model fable", line)
+            self.assertIn("--model opus", line)
 
     def test_an_empty_model_line_gives_no_notice(self):
         for args in (("--dry-run",), ()):
@@ -356,7 +376,7 @@ class QueueTest(unittest.TestCase):
         args = self.runs_args()
         self.assertEqual(len(args), 2)
         for line in args:
-            self.assertIn("--model fable", line)
+            self.assertIn("--model opus", line)
 
     def test_the_ignored_value_is_printed_with_control_characters_escaped(self):
         # A crafted line must not clear the screen, set the window title or recolour the output.
@@ -367,7 +387,7 @@ class QueueTest(unittest.TestCase):
             with self.subTest(args=args):
                 stdout = self.work(*args).stdout
                 self.assertTrue(stdout.startswith(
-                    r"ignoring 'Model: a\x1b]0;x\x07\x1b[2J\x9bb' in .swd/queue.md: every run starts with --model fable"
+                    r"ignoring 'Model: a\x1b]0;x\x07\x1b[2J\x9bb' in .swd/queue.md: every run starts with --model opus"
                     "\n"))
                 self.assertFalse([c for c in stdout if not c.isprintable() and c != "\n"])
 

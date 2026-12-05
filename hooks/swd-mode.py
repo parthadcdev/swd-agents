@@ -4,12 +4,17 @@ principal on the models the project's conductor setting accepts.
 
 Reads the hook's JSON from stdin and dispatches on `hook_event_name`.
 
-The conductor setting is `fable` (the default: Fable 5.2 alone) or `opus` (Fable 5.2 or Opus 5.5),
+The conductor setting is `opus` (the default: Fable 5.2 or Opus 5.5) or `fable` (Fable 5.2 alone),
 one per project, in ~/.claude/swd-conductor/<sha256 of the project key>. The key is computed from
 the event's `cwd` text alone: the part before `.swd/worktrees/<name>`, otherwise the folder itself;
-text with a `..` component has no key and reads as `fable`. Nothing is resolved, no link is followed and nothing in the project is opened or listed. The setting
-is `opus` only when the entry is a regular file holding `opus`; anything else, and any error, is
-`fable`.
+text with a `..` component has no key and reads as `fable`. Nothing is resolved, no link is followed and nothing in the project is opened or listed. Only a missing entry reads as `opus`;
+a regular file holding `opus` reads as `opus`; anything else, and any other error, is `fable`. A
+folder reads `opus` only when its own entry and the entry of every folder above it, up to the root,
+are missing or hold `opus`, so a folder set to `fable` holds every folder under it to Fable 5.2 alone.
+The setting binds a folder as the session names it: a link to it, or its path in another letter
+case, is another key, which reads as `opus` unless it or a folder above it holds another setting.
+A store writes a new file beside the entry and renames it over the entry, so a failed store leaves
+the old entry in place.
 
 UserPromptExpansion: when the user types `/swd:build`, `/swd:follow` or `/swd:on` (the event's
 `command_name`), swd mode turns on for that session. When the user types `/swd:conductor [fable|opus]`
@@ -35,6 +40,7 @@ import os
 import re
 import stat
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path, PurePath
@@ -58,7 +64,7 @@ progress, carry on under its playbook. The user leaves swd mode by sending "stop
 The principal of an swd run runs on {MODEL_NAME}. Check which model you are running on, only from your own system and session information, at the start of every turn and again before every action that changes anything outside your own reply, such as a dispatch, ruling, commit, merge, push, reply on a pull request or write to the run folder; if you cannot tell, it is not {MODEL_NAME}; if it is not {MODEL_NAME}, do no principal work and change nothing for the run outside your own reply: say which model you are on and that the run continues once the user runs /model fable and sends a message, and stop."""
 
 ON_OPUS = ON.rsplit("\n", 1)[0] + f"""
-The principal of an swd run in this project runs on {MODEL_NAME} or {OPUS_NAME} (conductor setting: opus). Check which model you are running on, only from your own system and session information, at the start of every turn and again before every action that changes anything outside your own reply, such as a dispatch, ruling, commit, merge, push, reply on a pull request or write to the run folder; if you cannot tell, it is neither; if it is neither {MODEL_NAME} nor {OPUS_NAME}, do no principal work and change nothing for the run outside your own reply: say which model you are on and that the run continues once the user runs /model fable or /model opus and sends a message, and stop. On {OPUS_NAME}, dispatch the Fable judge where the build playbook says."""
+The principal of an swd run in this project runs on {MODEL_NAME} or {OPUS_NAME}. Check which model you are running on, only from your own system and session information, at the start of every turn and again before every action that changes anything outside your own reply, such as a dispatch, ruling, commit, merge, push, reply on a pull request or write to the run folder; if you cannot tell, it is neither; if it is neither {MODEL_NAME} nor {OPUS_NAME}, do no principal work and change nothing for the run outside your own reply: say which model you are on and that the run continues once the user runs /model fable or /model opus and sends a message, and stop. On {OPUS_NAME}, dispatch the Fable judge where the build playbook says."""
 
 OFF = """swd mode: off
 swd mode has been turned off for this session. Handle requests normally from here on; the
@@ -126,33 +132,52 @@ def conductor_entry(key):
 
 
 def conductor_setting(folder):
-    """"opus" or "fable" for the project of this folder. Never raises: anything unusable is "fable"."""
+    """"opus" or "fable" for the project of this folder. Never raises: "opus" only when the entry of its
+    key and of every folder above it is missing or holds "opus"."""
     try:
         key = project_key(folder)
         if key is None:
             return "fable"
-        entry = conductor_entry(key)
-        if not stat.S_ISREG(os.lstat(entry).st_mode):
-            return "fable"
-        # O_NONBLOCK: an entry swapped for a FIFO after the lstat must not stall the read.
-        fd = os.open(entry, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-        try:
-            return "opus" if os.read(fd, 16).strip() == b"opus" else "fable"
-        finally:
-            os.close(fd)
+        for path in (PurePath(key), *PurePath(key).parents):
+            if not entry_is_opus(conductor_entry(str(path))):
+                return "fable"
+        return "opus"
     except Exception:
         return "fable"
 
 
-def store_conductor(key, value):
-    entry = conductor_entry(key)
-    CONDUCTOR.mkdir(parents=True, exist_ok=True)
-    entry.unlink(missing_ok=True)  # removes a link itself, never its target
-    fd = os.open(entry, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+def entry_is_opus(entry):
+    """True when the entry is missing (or there is no swd-conductor folder) or is a regular file holding opus."""
     try:
-        os.write(fd, (value + "\n").encode("ascii"))
+        mode = os.lstat(entry).st_mode
+    except FileNotFoundError:
+        return True
+    if not stat.S_ISREG(mode):
+        return False
+    # O_NONBLOCK: an entry swapped for a FIFO after the lstat must not stall the read.
+    fd = os.open(entry, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        return os.read(fd, 16).strip() == b"opus"
     finally:
         os.close(fd)
+
+
+def store_conductor(key, value):
+    """Writes a new file and renames it over the entry: a failure leaves the old entry and no new file."""
+    CONDUCTOR.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=CONDUCTOR)  # O_CREAT | O_EXCL, mode 0o600
+    try:
+        try:
+            os.write(fd, (value + "\n").encode("ascii"))
+        finally:
+            os.close(fd)
+        os.replace(temporary, conductor_entry(key))  # replaces a link itself, never its target
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass  # the store's own error is the one to report
+        raise
 
 
 def shown(text):
@@ -187,7 +212,12 @@ def conductor_command(event):
             print(f"swd conductor: not stored, still {current}\nThe hook could not write "
                   f"{shown(str(conductor_entry(key)))}: {shown(str(error.strerror or error))}. {where(key, current)}")
         else:
-            print(f"swd conductor: set to {value}\n{where(key, value)}")
+            now = conductor_setting(folder)
+            if now == value:
+                print(f"swd conductor: set to {value}\n{where(key, value)}")
+            else:  # opus stored under a folder that a folder above holds to fable
+                print(f"swd conductor: set to {value}\n{where(key, now)} A folder above it holds a setting "
+                      "other than opus, which holds this folder to Fable 5.2 alone.")
 
 
 def reminder(event):
@@ -259,7 +289,7 @@ def switch_refusal(event):
         return None
     if not from_model.strip() or not to_model.strip():
         return None  # a blank model id is bad input, not a model the user chose
-    setting = conductor_setting(event.get("cwd"))  # total: a bad cwd is "fable", so it can only cancel more
+    setting = conductor_setting(event.get("cwd"))  # total: a bad cwd is "fable"
     accepted = ACCEPTED[setting]
     if not any(is_model(from_model, m) for m in accepted) or any(is_model(to_model, m) for m in accepted):
         return None

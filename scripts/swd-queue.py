@@ -8,8 +8,8 @@
 The queue is a markdown list. `- [ ] <requirement>` is an open item; `- [ ] #12` means GitHub
 issue 12. An optional line `Finish: pr`, `Finish: merge-push` or `Finish: branch` says how
 every run is delivered (default: pr). Every run starts on the model the project's conductor
-setting gives (`/swd:conductor`, read with the swd-mode hook's own function): `--model fable`
-by default, `--model opus` where the setting is `opus`, because `--fallback-model` does not
+setting gives (`/swd:conductor`, read with the swd-mode hook's own function): `--model opus`
+by default, `--model fable` where the setting is `fable`, because `--fallback-model` does not
 switch on a usage limit. The script prints the model before each run; if the hook cannot be
 loaded, it says so in one line and starts nothing. A `Model:` line, which
 earlier versions read, is ignored and the script says so once. Each item is run as its own `claude -p "/swd:build ..."`,
@@ -43,8 +43,8 @@ OPEN_RE = re.compile(r"^- \[ \] (.+?)\s*$")
 PLUGIN = Path(__file__).resolve().parent.parent
 
 
-def conductor_setting(project):
-    """'fable' or 'opus' for the project, by the hook's own function, so the two cannot disagree."""
+def conductor_setting(*folders):
+    """'fable' when the hook's own function reads 'fable' for any of the folders, else 'opus', so the two cannot disagree."""
     spec = importlib.util.spec_from_file_location("swd_mode", PLUGIN / "hooks" / "swd-mode.py")
     hook = importlib.util.module_from_spec(spec)
     # No compiled copy of the hook beside it: setup's deny rules stop the hook being run by hand.
@@ -53,7 +53,7 @@ def conductor_setting(project):
         spec.loader.exec_module(hook)
     finally:
         sys.dont_write_bytecode = old
-    return hook.conductor_setting(str(project))
+    return "fable" if any(hook.conductor_setting(str(folder)) == "fable" for folder in folders) else "opus"
 
 
 def requirement(project, item):
@@ -129,8 +129,9 @@ def main(argv=None):
         return 1
 
     try:
-        model = conductor_setting(project)
-    except Exception as error:   # missing, half-written or old hook: say so; falling back to fable would hide it
+        # The session stored it under the folder as it named it, maybe a link: read both texts, fable wins.
+        model = conductor_setting(Path(os.path.abspath(args.project)), project)
+    except Exception as error:   # missing, half-written or old hook: say so; falling back to a default would hide it
         reason = " ".join(str(getattr(error, "strerror", None) or error).split())
         print(f"could not read the conductor setting: {PLUGIN / 'hooks' / 'swd-mode.py'}: {reason}; "
               "reinstall or update the swd plugin", file=sys.stderr)

@@ -83,7 +83,7 @@ ON_SENTENCE = (
     "are on and that the run continues once the user runs /model fable and sends a message, and stop.")
 
 ON_OPUS_SENTENCE = (
-    "The principal of an swd run in this project runs on Fable 5.2 or Opus 5.5 (conductor setting: opus). "
+    "The principal of an swd run in this project runs on Fable 5.2 or Opus 5.5. "
     "Check which model you are running on, only from your own system and session information, at the start "
     "of every turn and again before every action that changes anything outside your own reply, such as a "
     "dispatch, ruling, commit, merge, push, reply on a pull request or write to the run folder; if you cannot "
@@ -131,6 +131,14 @@ if how == "regular":  # stands in for an entry swapped after its lstat: the hook
     class AlwaysRegular:
         S_ISREG = staticmethod(lambda mode: True)
     module.stat = AlwaysRegular
+if how == "nospace":  # stands in for a full disk: every create fails, every other open works
+    import errno
+    real_open = os.open
+    def no_space(path, flags, *args, **kwargs):
+        if flags & os.O_CREAT:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real_open(path, flags, *args, **kwargs)
+    os.open = no_space
 paths = []
 if how == "audit":
     def record(event, args):
@@ -398,7 +406,7 @@ class ModeTest(unittest.TestCase):
 
 
 class SwitchTest(unittest.TestCase):
-    """PreModelSwitch: cancel a switch away from Fable 5.2 only while swd mode is on."""
+    """With nothing stored, a switch from Fable 5.2 or Opus 5.5 to another model is cancelled while swd mode is on, and goes through with it off."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -448,7 +456,7 @@ class SwitchTest(unittest.TestCase):
     def assertBlocked(self, result):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(result.stdout, "")
-        self.assertEqual(result.stderr.strip(), MESSAGE)
+        self.assertEqual(result.stderr.strip(), OPUS_MESSAGE)  # nothing is stored: both models conduct
 
     # Cancelled
 
@@ -479,7 +487,7 @@ class SwitchTest(unittest.TestCase):
 
     def test_a_switch_from_another_model_is_allowed(self):
         self.mode_on()
-        for from_model in (SONNET, "claude-fable-5-1", "claude-fable-5-21", "claude-opus-5-5"):
+        for from_model in (SONNET, "claude-fable-5-1", "claude-fable-5-21", "claude-opus-5-4"):
             with self.subTest(from_model=from_model):
                 self.assertAllowed(self.switch(self.event(from_model=from_model)))
 
@@ -692,19 +700,20 @@ class ConductorTest(unittest.TestCase):
 
     # The command
 
-    def test_no_value_with_nothing_stored_reads_fable(self):
-        self.assertEqual(self.conductor(self.p), f"swd conductor: fable\n{where(self.p, 'fable')}\n")
+    def test_no_value_with_nothing_stored_reads_opus(self):
+        self.assertEqual(self.conductor(self.p), f"swd conductor: opus\n{where(self.p, 'opus')}\n")
         self.assertFalse((self.home / ".claude").exists())  # reading creates nothing
 
-    def test_set_opus_then_fable_and_read_each_back(self):
-        self.assertEqual(self.conductor(self.p, "opus"), f"swd conductor: set to opus\n{where(self.p, 'opus')}\n")
-        self.assertEqual(self.entry(self.p).read_bytes().strip(), b"opus")
-        if os.name != "nt":
-            self.assertEqual(self.entry(self.p).stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.conductor(self.p), f"swd conductor: opus\n{where(self.p, 'opus')}\n")
+    def test_set_fable_then_opus_and_read_each_back(self):
         self.assertEqual(self.conductor(self.p, "fable"),
                          f"swd conductor: set to fable\n{where(self.p, 'fable')}\n")
+        self.assertEqual(self.entry(self.p).read_bytes().strip(), b"fable")
+        if os.name != "nt":
+            self.assertEqual(self.entry(self.p).stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.conductor(self.p), f"swd conductor: fable\n{where(self.p, 'fable')}\n")
+        self.assertEqual(self.conductor(self.p, "opus"), f"swd conductor: set to opus\n{where(self.p, 'opus')}\n")
+        self.assertEqual(self.entry(self.p).read_bytes().strip(), b"opus")
+        self.assertEqual(self.conductor(self.p), f"swd conductor: opus\n{where(self.p, 'opus')}\n")
 
     def test_the_value_is_trimmed_and_case_folded(self):
         self.assertEqual(self.setting_after(self.p, "  OPUS  "), "swd conductor: set to opus")
@@ -717,7 +726,7 @@ class ConductorTest(unittest.TestCase):
         for value in ("sonnet", "zzz-secret-value", "opus extra", "fable,opus", "OPUS5"):
             with self.subTest(value=value, stored="nothing"):
                 out = self.conductor(self.p, value)
-                self.assertEqual(out, f"swd conductor: refused, still fable\n{REFUSED}{where(self.p, 'fable')}\n")
+                self.assertEqual(out, f"swd conductor: refused, still opus\n{REFUSED}{where(self.p, 'opus')}\n")
                 self.assertNotIn(value, out)
                 self.assertFalse(self.entry(self.p).exists())
         self.conductor(self.p, "opus")
@@ -734,11 +743,11 @@ class ConductorTest(unittest.TestCase):
         for args in (["opus"], 5, {"opus": 1}):
             with self.subTest(args=args):
                 self.assertEqual(self.ok({**event, "command_args": args}),
-                                 f"swd conductor: refused, still fable\n{REFUSED}{where(self.p, 'fable')}\n")
+                                 f"swd conductor: refused, still opus\n{REFUSED}{where(self.p, 'opus')}\n")
         for args in (None, ""):  # no value: a read
             with self.subTest(args=args):
                 self.assertEqual(self.ok({**event, "command_args": args}),
-                                 f"swd conductor: fable\n{where(self.p, 'fable')}\n")
+                                 f"swd conductor: opus\n{where(self.p, 'opus')}\n")
         self.assertFalse((self.home / ".claude").exists())
 
     def test_without_a_usable_folder_nothing_is_stored(self):
@@ -758,6 +767,16 @@ class ConductorTest(unittest.TestCase):
         self.assertTrue(lines[1].startswith(f"The hook could not write {entry}: "), lines[1])
         self.assertTrue(lines[1].endswith(". " + where(self.p, "fable")), lines[1])
         self.assertTrue(entry.is_dir())
+        self.assertEqual(os.listdir(entry.parent), [entry.name])  # no temporary file left behind
+
+    def test_a_failed_store_leaves_the_old_entry_in_place(self):
+        self.conductor(self.p, "fable")
+        nospace = [sys.executable, "-c", WRAPPER, str(HOOK), "3", "nospace"]
+        out = self.conductor(self.p, "fable", command=nospace)
+        self.assertEqual(out.splitlines()[0], "swd conductor: not stored, still fable", out)
+        self.assertEqual(self.setting(self.p), "swd conductor: fable")
+        self.assertEqual(self.entry(self.p).read_bytes().strip(), b"fable")
+        self.assertEqual(os.listdir(self.entry(self.p).parent), [self.entry(self.p).name])
 
     def test_the_command_needs_no_session_and_leaves_swd_mode_alone(self):
         for session in ("", "../x", MISSING, "s1"):
@@ -775,41 +794,87 @@ class ConductorTest(unittest.TestCase):
     # Where the setting applies
 
     def test_two_projects_have_their_own_setting(self):
-        self.conductor(self.p, "opus")
+        self.conductor(self.p, "fable")
         self.mode_on()
-        self.assertEqual(self.conductor(self.q), f"swd conductor: fable\n{where(self.q, 'fable')}\n")
-        self.assertEqual(self.prompt(self.q).strip().splitlines()[-1], ON_SENTENCE)
-        self.assertBlocked(self.switch(self.q, FABLE, OPUS), MESSAGE)
-        self.assertEqual(self.prompt(self.p).strip().splitlines()[-1], ON_OPUS_SENTENCE)
-        self.assertAllowed(self.switch(self.p, FABLE, OPUS))
+        self.assertEqual(self.conductor(self.q), f"swd conductor: opus\n{where(self.q, 'opus')}\n")
+        self.assertEqual(self.prompt(self.q).strip().splitlines()[-1], ON_OPUS_SENTENCE)
+        self.assertAllowed(self.switch(self.q, FABLE, OPUS))
+        self.assertEqual(self.prompt(self.p).strip().splitlines()[-1], ON_SENTENCE)
+        self.assertBlocked(self.switch(self.p, FABLE, OPUS), MESSAGE)
 
     def test_a_worktree_and_the_folders_below_it_have_the_projects_setting(self):
-        self.conductor(self.p, "opus")
+        self.conductor(self.p, "fable")
         for cwd in (self.worktree, str(Path(self.worktree, "tests")), str(Path(self.worktree, "a", "b"))):
             with self.subTest(cwd=cwd):
-                self.assertEqual(self.conductor(cwd), f"swd conductor: opus\n{where(self.p, 'opus')}\n")
+                self.assertEqual(self.conductor(cwd), f"swd conductor: fable\n{where(self.p, 'fable')}\n")
         # Set from inside a worktree, it is the project's setting.
-        self.assertEqual(self.conductor(self.worktree, "fable"),
-                         f"swd conductor: set to fable\n{where(self.p, 'fable')}\n")
-        self.assertEqual(self.setting(self.p), "swd conductor: fable")
+        self.assertEqual(self.conductor(self.worktree, "opus"),
+                         f"swd conductor: set to opus\n{where(self.p, 'opus')}\n")
+        self.assertEqual(self.setting(self.p), "swd conductor: opus")
 
     def test_other_folders_of_the_project_are_other_keys(self):
-        self.conductor(self.p, "opus")
+        self.conductor(self.p, "fable")
         src = str(Path(self.p, "src"))
         for cwd in (src, str(Path(self.p, ".swd")), str(Path(self.p, ".swd", "worktrees")),
                     str(Path(self.p, ".swd", "runs", "x")), str(Path(self.p, "worktrees", "x"))):
             with self.subTest(cwd=cwd):
+                # its own key, held to fable by the project above it
                 self.assertEqual(self.conductor(cwd), f"swd conductor: fable\n{where(cwd, 'fable')}\n")
+
+    def test_a_folder_under_one_set_to_fable_reads_fable(self):
+        self.conductor(self.p, "fable")
+        self.mode_on()
+        src = str(Path(self.p, "src"))
+        for cwd, key in ((src, src), (str(Path(src, "deep")), str(Path(src, "deep"))),
+                         (str(Path(src, ".swd", "worktrees", "y")), src)):
+            with self.subTest(cwd=cwd):
+                self.assertEqual(self.conductor(cwd), f"swd conductor: fable\n{where(key, 'fable')}\n")
+                self.assertEqual(self.prompt(cwd).strip().splitlines()[-1], ON_SENTENCE)
+                self.assertBlocked(self.switch(cwd, FABLE, OPUS), MESSAGE)
+        for cwd in (self.q, str(Path(self.p).parent)):
+            with self.subTest(cwd=cwd):
+                self.assertEqual(self.setting(cwd), "swd conductor: opus")
+
+    def test_a_folder_and_the_folders_above_it_decide_together(self):
+        src = str(Path(self.p, "src"))
+        self.conductor(self.p, "opus")
+        self.conductor(src, "fable")
+        self.assertEqual(self.setting(src), "swd conductor: fable")
+        self.assertEqual(self.setting(self.p), "swd conductor: opus")
+        self.conductor(src, "opus")
+        self.conductor(self.p, "fable")
+        self.assertEqual(self.setting(src), "swd conductor: fable")  # stored opus earlier, held by p
+        self.entry(src).unlink()
+        self.assertEqual(self.conductor(src, "opus"),
+                         "swd conductor: set to opus\n" + where(src, "fable") + " A folder above it holds a setting "
+                         "other than opus, which holds this folder to Fable 5.2 alone.\n")
+        self.assertEqual(self.entry(src).read_bytes().strip(), b"opus")
+        self.assertEqual(self.setting(src), "swd conductor: fable")
+        self.conductor(self.p, "opus")
+        self.assertEqual(self.setting(src), "swd conductor: opus")
+        self.entry(src).unlink()
+        self.entry(self.p).unlink()
+        self.entry(self.p).mkdir()
+        self.assertEqual(self.setting(src), "swd conductor: fable")  # a folder at p's entry
+        self.entry(self.p).rmdir()
+        self.entry(self.p).write_bytes(b"garbage")
+        self.assertEqual(self.setting(src), "swd conductor: fable")
+        self.entry(self.p).unlink()
+        if os.name != "nt":  # creating a symlink on Windows needs Developer Mode or admin rights
+            target = self.home / "opus.txt"
+            target.write_bytes(b"opus\n")
+            self.entry(self.p).symlink_to(target)
+            self.assertEqual(self.setting(src), "swd conductor: fable")
 
     # Only a typed command stores (criterion 5)
 
     def test_a_prompt_with_the_commands_text_stores_nothing(self):
         self.mode_on()
-        for text in ("/swd:conductor opus", "/swd:conductor  opus", "please run /swd:conductor opus"):
+        for text in ("/swd:conductor fable", "/swd:conductor  fable", "please run /swd:conductor fable"):
             with self.subTest(text=text):
-                self.assertEqual(self.prompt(self.p, text).strip().splitlines()[-1], ON_SENTENCE)
+                self.assertEqual(self.prompt(self.p, text).strip().splitlines()[-1], ON_OPUS_SENTENCE)
                 self.assertFalse((self.home / ".claude" / "swd-conductor").exists())
-        self.assertEqual(self.setting(self.p), "swd conductor: fable")
+        self.assertEqual(self.setting(self.p), "swd conductor: opus")
 
     def test_an_expansion_for_another_command_stores_nothing(self):
         for name in ("swd:conductorx", "conductor", "other:conductor", "SWD:CONDUCTOR", "swd:conductor ",
@@ -817,11 +882,11 @@ class ConductorTest(unittest.TestCase):
             with self.subTest(command_name=name):
                 event = {"hook_event_name": "UserPromptExpansion", "session_id": "x" + str(len(str(name))),
                          "cwd": self.p, "expansion_type": "slash_command", "command_name": name,
-                         "command_args": "opus", "command_source": "plugin", "prompt": "/swd:conductor opus"}
+                         "command_args": "fable", "command_source": "plugin", "prompt": "/swd:conductor fable"}
                 self.assertFalse(self.ok(event).startswith("swd conductor"))
                 self.assertFalse((self.home / ".claude" / "swd-conductor").exists())
 
-    # A stored entry the hook cannot use is fable (criterion 6)
+    # A stored entry the hook cannot use is fable
 
     def assertReadsFable(self, cwd):
         self.assertEqual(self.setting(cwd), "swd conductor: fable")
@@ -880,25 +945,48 @@ class ConductorTest(unittest.TestCase):
 
     # The reminder
 
-    def test_the_reminder_names_both_models_under_opus(self):
-        self.conductor(self.p, "opus")
-        fable = self.on(self.q)
-        self.assertEqual(fable.strip().splitlines()[-1], ON_SENTENCE)
-        self.assertEqual(self.prompt(self.q), fable)  # the expansion's reminder is the prompt's
+    def test_the_reminder_names_both_models_by_default_and_fable_alone_under_fable(self):
+        opus = self.on(self.q)  # nothing stored
+        self.assertEqual(opus.strip().splitlines()[-1], ON_OPUS_SENTENCE)
+        self.assertNotIn("conductor setting: opus", opus)
+        self.assertEqual(self.prompt(self.q), opus)  # the expansion's reminder is the prompt's
+        self.conductor(self.p, "fable")
         for cwd in (self.p, self.worktree, str(Path(self.worktree, "tests"))):
             with self.subTest(cwd=cwd):
-                opus = self.prompt(cwd)
-                self.assertEqual(opus.strip().splitlines()[-1], ON_OPUS_SENTENCE)
-                self.assertEqual(opus.splitlines()[:-1], fable.splitlines()[:-1])  # only the last line differs
-        self.assertEqual(self.prompt(str(Path(self.p, "src"))), fable)
+                fable = self.prompt(cwd)
+                self.assertEqual(fable.strip().splitlines()[-1], ON_SENTENCE)
+                self.assertNotIn("Opus 5.5", fable)
+                self.assertEqual(fable.splitlines()[:-1], opus.splitlines()[:-1])  # only the last line differs
+        # another key with nothing stored, under p set to fable
+        self.assertEqual(self.prompt(str(Path(self.p, "src"))).strip().splitlines()[-1], ON_SENTENCE)
 
-    def test_turning_swd_mode_on_in_a_project_set_to_opus_prints_its_reminder(self):
-        self.conductor(self.p, "opus")
+    def test_turning_swd_mode_on_in_a_project_with_nothing_stored_prints_its_reminder(self):
         out = self.on(str(Path(self.worktree, "tests")))
         self.assertTrue(out.startswith("swd mode: on\n"), out)
         self.assertEqual(out.strip().splitlines()[-1], ON_OPUS_SENTENCE)
 
     # The switch rule
+
+    def test_by_default_a_switch_between_fable_and_opus_goes_through_and_to_another_model_is_cancelled(self):
+        fables = (FABLE, "us.anthropic.claude-fable-5-2-v1:0")
+        opuses = (OPUS, "claude-opus-5-5[1m]")
+        others = (SONNET, HAIKU, "claude-opus-5-50")
+        for mode in (True, False):  # with swd mode off every switch goes through, and exits 0
+            if mode:
+                self.mode_on()
+            else:
+                self.flag().unlink()
+            for from_model in fables + opuses:
+                for to_model in fables + opuses:
+                    with self.subTest(mode=mode, from_model=from_model, to_model=to_model):
+                        self.assertAllowed(self.switch(self.worktree, from_model, to_model))
+                for to_model in others:
+                    with self.subTest(mode=mode, from_model=from_model, to_model=to_model):
+                        result = self.switch(self.p, from_model, to_model)
+                        if mode:
+                            self.assertBlocked(result, OPUS_MESSAGE)
+                        else:
+                            self.assertAllowed(result)
 
     def test_under_opus_a_switch_between_fable_and_opus_is_allowed_both_ways(self):
         self.conductor(self.p, "opus")
@@ -930,29 +1018,66 @@ class ConductorTest(unittest.TestCase):
                 self.assertAllowed(self.switch(self.p, from_model, SONNET))
 
     def test_under_fable_the_switch_rule_is_as_in_0_9_0(self):
+        self.conductor(self.p, "fable")
         self.mode_on()
-        for stored in (None, "fable"):
-            if stored:
-                self.conductor(self.p, stored)
-            with self.subTest(stored=stored):
-                for to_model in (OPUS, "claude-opus-5-5[1m]", "us.anthropic.claude-opus-5-5-v1:0", SONNET, HAIKU):
-                    self.assertBlocked(self.switch(self.p, FABLE, to_model), MESSAGE)
-                for to_model in (SONNET, HAIKU, FABLE):
-                    self.assertAllowed(self.switch(self.p, OPUS, to_model))  # not from the principal's model
+        for to_model in (OPUS, "claude-opus-5-5[1m]", "us.anthropic.claude-opus-5-5-v1:0", SONNET, HAIKU):
+            self.assertBlocked(self.switch(self.p, FABLE, to_model), MESSAGE)
+        for to_model in (SONNET, HAIKU, FABLE):
+            self.assertAllowed(self.switch(self.p, OPUS, to_model))  # not from the principal's model
+        self.flag().unlink()  # with swd mode off every one of these exits 0
+        for to_model in (OPUS, SONNET, HAIKU):
+            self.assertAllowed(self.switch(self.p, FABLE, to_model))
+
+    def test_only_a_missing_entry_reads_opus(self):
+        self.mode_on()
+        self.assertEqual(self.setting(self.p), "swd conductor: opus")  # no swd-conductor folder at all
+        surrogate = str(Path(self.p, "\ud800"))
+        climbed = str(Path(self.p, ".swd", "worktrees", "x", "..", ".."))
+        for cwd in (MISSING, 5, [], None, "", "rel/x", climbed):
+            with self.subTest(cwd=repr(cwd)):
+                self.assertReadsFable(cwd)
+        self.assertEqual(self.setting(surrogate), "swd conductor: opus")  # an absolute path, nothing stored
+        entry = self.entry(self.q)
+        entry.parent.mkdir(parents=True)
+        entry.mkdir()
+        self.assertReadsFable(self.q)
+        entry.rmdir()
+        for content in (b"fable\n", b"OPUS\n", b"", b"garbage"):
+            with self.subTest(content=content):
+                entry.write_bytes(content)
+                self.assertReadsFable(self.q)
+        entry.write_bytes(b"opus\n")
+        self.assertEqual(self.setting(self.q), "swd conductor: opus")
+
+    def test_the_hook_docstring_says_only_a_missing_entry_reads_opus(self):
+        doc = " ".join(HOOK.read_text(encoding="utf-8").split('"""')[1].split())
+        self.assertIn("Only a missing entry reads as `opus`", doc)
+        self.assertIn("The setting binds a folder as the session names it: a link to it, or its path in another "
+                      "letter case, is another key, which reads as `opus` unless it or a folder above it holds "
+                      "another setting.", doc)
+        self.assertNotIn("the default: Fable 5.2 alone", doc)
 
     # A bad cwd never raises and never turns a cancel into an allow
 
     def test_a_bad_cwd_changes_nothing(self):
         self.mode_on()
         surrogate = str(Path(self.p, "\ud800"))
-        for cwd in (MISSING, 5, [], None, "", "rel/x", surrogate):
+        for cwd in (MISSING, 5, [], None, "", "rel/x"):
             with self.subTest(cwd=repr(cwd)):
                 self.assertBlocked(self.switch(cwd, FABLE, SONNET), MESSAGE)
                 self.assertTrue(self.prompt(cwd).startswith("swd mode: on\n"))
                 self.conductor(cwd)  # exits 0, checked by ok()
                 self.conductor(cwd, "opus")
                 self.conductor(cwd, "zzz")
-        # The surrogate is an absolute path, so it was stored: Fable to Sonnet is still cancelled there.
+        # The surrogate is an absolute path, so it has a key: nothing stored there reads opus, and never raises.
+        self.assertBlocked(self.switch(surrogate, FABLE, SONNET), OPUS_MESSAGE)
+        self.assertTrue(self.prompt(surrogate).startswith("swd mode: on\n"))
+        # Read, refuse and store under a surrogate key: each exits 0 (checked by ok()) and a store takes effect.
+        self.conductor(surrogate)
+        self.conductor(surrogate, "zzz")
+        self.conductor(surrogate, "fable")
+        self.assertBlocked(self.switch(surrogate, FABLE, SONNET), MESSAGE)
+        self.conductor(surrogate, "opus")
         self.assertBlocked(self.switch(surrogate, FABLE, SONNET), OPUS_MESSAGE)
 
     # Fixes after the T1 security review
@@ -990,14 +1115,14 @@ class ConductorTest(unittest.TestCase):
             with self.subTest(char=repr(char)):
                 cwd = str(demo / ("a" + char + "b"))
                 key = str(demo / "a?b")
-                for args, first, setting in (("", "swd conductor: fable", "fable"),
-                                             ("opus", "swd conductor: set to opus", "opus"),
-                                             ("", "swd conductor: opus", "opus")):
+                for args, first, setting in (("", "swd conductor: opus", "opus"),
+                                             ("fable", "swd conductor: set to fable", "fable"),
+                                             ("", "swd conductor: fable", "fable")):
                     out = self.conductor(cwd, args)
                     self.assertEqual(len(out.splitlines()), 2, out)
                     self.assertEqual(out, f"{first}\n{where(key, setting)}\n")
                 out = self.conductor(cwd, "sonnet")
-                self.assertEqual(out, f"swd conductor: refused, still opus\n{REFUSED}{where(key, 'opus')}\n")
+                self.assertEqual(out, f"swd conductor: refused, still fable\n{REFUSED}{where(key, 'fable')}\n")
                 self.assertTrue(self.entry(cwd).is_file())  # stored under the folder's own text
                 self.assertFalse(self.entry(key).exists())
 
