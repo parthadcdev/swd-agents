@@ -5,6 +5,8 @@ gets one approval from you on the spec and plan, then runs a team of
 specialist agents until the work is built, tested and delivered the way you
 chose: merged and pushed, in a pull request, or left on a branch.
 
+![The swd run dashboard part way through a run: tasks in columns by wave, coloured by status, with the timeline below](docs/images/dashboard-running.png)
+
 ## Requirements
 
 - Claude Code 2.1.321 or later (Fable 5.2 needs it)
@@ -806,6 +808,9 @@ the spec, the plan, a task ledger and a live activity timeline.
   record of is left out. You can also build it for any run with
   `python3 scripts/swd-dashboard.py <run folder>` on macOS and Linux,
   with `python` or `py -3` on Windows.
+
+  ![The swd run dashboard when the run is finished: every task done, with the full timeline](docs/images/dashboard-done.png)
+
 - **In the terminal (macOS and Linux):** if you run Claude Code inside
   [herdr](https://herdr.dev), the principal also opens two extra panes
   showing the ledger and the timeline. In the Herdr desktop app it opens two

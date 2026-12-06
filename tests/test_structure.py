@@ -481,6 +481,26 @@ DECISION_LINES = (
 
 
 class StructureTest(unittest.TestCase):
+    def test_readme_images(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        images = {}  # path -> position in the README
+        for match in re.finditer(r"!\[([^\]]*)\]\(([^)\s]+)\)", readme):
+            alt, path = match.groups()
+            with self.subTest(image=path):
+                self.assertNotRegex(path, r"^([a-z][a-z0-9+.-]*:|/)", "the path must be relative")
+                self.assertTrue((ROOT / path).is_file(), "no such file")
+                self.assertGreaterEqual(len(alt.split()), 5, "alt text of at least five words")
+            images[path] = match.start()
+        running, done = "docs/images/dashboard-running.png", "docs/images/dashboard-done.png"
+        self.assertLess(images[running], readme.index("\n## Requirements"))
+        self.assertTrue(readme.index("\n## Watching a run") < images[done] < readme.index("\n## Develop"))
+        for path in (running, done):
+            with self.subTest(file=path):
+                data = (ROOT / path).read_bytes()
+                self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertGreaterEqual(int.from_bytes(data[16:20], "big"), 1000)
+                self.assertLessEqual(len(data), 400 * 1024)
+
     def test_required_files_exist(self):
         missing = [f for f in REQUIRED_FILES if not (ROOT / f).is_file()]
         self.assertEqual(missing, [])
