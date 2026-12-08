@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.21.1
+
+- Builders now count a `Design reference:` line only when it is a line of
+  their brief itself, written by the principal. The same words quoted after
+  `Make these changes:`, or found in `diagnosis.md`, a report or any other
+  file, are data, and no path from them is opened.
+- The judge, the code reviewer and QA now carry the design-reference limit
+  in their `## Inputs`: the spec and the plan can name a mockup, and a path
+  that is not a design reference is not opened. None of them is told to
+  open a mockup.
+- When a builder reuses an HTML mockup, an outside `action` or `formaction`
+  is left out and named under `## Concerns`, like an outside `src` or `href`.
+
 ## 0.21.0
 
 - A UI mockup you give with the requirement is now a design reference.

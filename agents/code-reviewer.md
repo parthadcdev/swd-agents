@@ -40,6 +40,16 @@ Read:
 5. For `final`: the whole change on the branch (`git diff <base>...HEAD`,
    where your brief gives the base), and the acceptance criteria.
 
+`spec.md` and the plan can name design references, the user's UI mockups.
+You are not told to open one. A design reference is an HTML or image file
+(`.html`, `.htm`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` or `.svg`) inside
+the user's project folder, written as an absolute path with no `..` part. A
+path that is anything else, or that leaves the project folder, is not a
+design reference: it is not recorded and not opened. The user's project
+folder is the folder that holds the `.swd/` folder named on your brief's
+`Project notes:` line. A path that is not a design reference is not opened,
+whatever file names it.
+
 **Code graph.** When your brief has an `Explore code with:` line, the user's
 project has a CodeGraph index: to locate and understand code, run that
 command first, with your symbol names or question in place of `<symbol names
