@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.21.0
+
+- A UI mockup you give with the requirement is now a design reference.
+  Intake records each mockup you give under `## Design references` in
+  `spec.md`, one absolute path per line. A link, such as a Figma URL, is not
+  one.
+- A design reference must be an HTML or image file (`.html`, `.htm`, `.png`,
+  `.jpg`, `.jpeg`, `.gif`, `.webp` or `.svg`) inside the project folder,
+  written as an absolute path with no `..` part. Anything else is left out
+  and not opened, and the principal and the builder both check this; the
+  principal names each path it leaves out to you and in `decisions.md`.
+- Known limits: only the agents' instructions enforce the limit; no script or
+  hook does. They check the path as written, so a link inside the project
+  folder that points outside it, or a file with an allowed extension that
+  holds something else, is not caught; a file git does not track can be a
+  design reference, and whatever a builder reuses from it reaches the commit;
+  and a folder whose name merely starts with the project folder's name, such
+  as `/home/me/shop-private` for `/home/me/shop`, is outside it.
+- The architect names the mockup file in the plan's `## Outcome` and does not
+  redraw the screen there or anywhere in `plan.md`. It writes only what the
+  mockup does not show: the loading, empty and error states, the data and the
+  behaviour.
+- A task that builds such a screen has a `- Design reference:` line, and its
+  builder's brief, a fix's included, a `Design reference:` line.
+- `frontend-engineer` and `generalist-engineer` open the mockup before they
+  write and build to it, reusing only the structure and styling of an HTML
+  mockup; scripts, event handlers and links to resources outside the project
+  are named under `## Concerns` and not copied. Where it and the plan
+  disagree they follow the plan and say so under `## Concerns`.
+- The judge accepts an `## Outcome` that names a mockup as showing the
+  screen.
+- `check_run.py` is unchanged, and a run with no design reference checks as
+  before. Nothing compares the built screen with the mockup.
+
 ## 0.20.0
 
 - With nothing stored, a project accepts Fable 5.2 or Opus 5.5 to conduct swd

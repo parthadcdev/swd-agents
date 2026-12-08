@@ -999,6 +999,21 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual((self.cli("--plan", str(run)).returncode, self.cli("--plan", str(run)).stdout), (0, ""))
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
 
+    def test_plan_with_and_without_design_references_checks_clean(self):
+        repo, run = make_run(self.tmp)
+        self.assertNotIn("Design reference", (run / "plan.md").read_text(encoding="utf-8"))
+        plain = self.cli("--plan", str(run))
+        self.assertEqual((plain.returncode, plain.stdout), (0, ""))
+        (run / "plan.md").write_text(DESIGN_PLAN, encoding="utf-8")
+        design = self.cli("--plan", str(run))
+        self.assertEqual((design.returncode, design.stdout), (0, ""))
+        self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
+
+    def test_finished_run_with_design_references_checks_clean(self):
+        repo, run = make_run(self.tmp)
+        (run / "plan.md").write_text(DESIGN_PLAN, encoding="utf-8")
+        self.assertEqual(self.problems(repo, run), [])
+
     def test_a_sealed_plan_without_the_line_is_not_held_to_it_after_the_seal(self):
         repo, run = make_run(self.tmp)
         self.set_trust(run, None, None)
@@ -1732,6 +1747,16 @@ TASK1-DETAIL
 - Trust boundary: yes (TRUST2-LINE)
 """
 
+# PLAN with a mockup named in its Outcome and a design reference on T1 (0.21.0): the checker ignores both.
+DESIGN_PLAN = PLAN.replace(
+    "$ python3 -m unittest\nOK\n",
+    "$ python3 -m unittest\nOK\n/home/me/shop/mockups/cart.html: the cart page, built by T1.\n",
+).replace(
+    "- Trust boundary: yes (reads a.py input)\n",
+    "- Trust boundary: yes (reads a.py input)\n"
+    "- Design reference: /home/me/shop/mockups/cart.html, /home/me/shop/mockups/cart-empty.png\n",
+)
+
 QUICK_PLAN = """# Plan: quick
 
 Test command: `true`
@@ -1804,6 +1829,11 @@ class SliceTest(unittest.TestCase):
                 out = self.slice(who).stdout
                 self.assertIn(line + "\n", out)
                 self.assertNotIn(other, out)
+
+    def test_builder_slice_prints_its_design_references(self):
+        line = "- Design reference: /home/me/shop/mockups/cart.html, /home/me/shop/mockups/cart-empty.png"
+        self.assertIn(line + "\n", self.slice("builder:T1", DESIGN_PLAN).stdout)
+        self.assertNotIn("mockups/", self.slice("builder:T2", DESIGN_PLAN).stdout)
 
     def test_qa_slice(self):
         self.assertSlice(self.slice("qa"), ["OUTCOME-LINE"],

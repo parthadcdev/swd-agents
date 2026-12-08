@@ -48,7 +48,9 @@ with no shell variables, no `;` or `&&` chains, and no pipes where you can
 avoid them. Plain commands are the least likely to be held for approval.
 Read files with the Read tool, not with `cat`. With the file tools, use
 paths under the worktree. File paths in `plan.md` and in reports are
-relative to it.
+relative to it. A design reference is the one exception to both: it is
+read where it is, inside the user's project folder, and written as an
+absolute path.
 
 If a command is refused, that is usually about the form of that one command,
 not about your access to the shell. Run it again as one plain command, or
@@ -102,6 +104,22 @@ refuse a `spec.md` without it, with two or more, or with another value,
 and, for `Kind: bug`, a missing, unreproduced or incomplete `diagnosis.md`.
 The check of a finished run does not, so a run from before 0.19.0 still
 checks clean; one sealed again gets the line first.
+
+`spec.md` may have a `## Design references` section: the UI mockups the user
+supplied, one per line as `` - `<absolute path>` ``. A design reference is an
+HTML or image file (`.html`, `.htm`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`
+or `.svg`) inside the user's project folder, written as an absolute path with
+no `..` part. A path that is anything else, or that leaves the project
+folder, is not a design reference: it is not recorded and not opened. The
+section is optional, and nothing checks it: a run without it is planned and
+checked as before. Known limit: agents check the path as written, and only
+their instructions enforce the limit; no script or hook does. So a link
+inside the project folder that points outside it, or a file with an allowed
+extension that holds something else, is not caught. A file git does not track
+can be a design reference, and whatever a builder reuses from it reaches the
+commit. Inside means under the project folder: a folder whose name merely
+starts with the project folder's name, such as `/home/me/shop-private` for
+`/home/me/shop`, is outside it.
 
 ## context.md
 
@@ -217,9 +235,10 @@ $ python3 -c "from shop.cart import total; print(total([(100, 2)], discount_perc
 
 The `## Outcome` section is required. It shows the finished result as it
 will really appear: the command and what it prints, the screen, or the text
-of the file. It does not describe the result. Quoted text that contains
-headings or task fields is indented four spaces, because the checker does
-not know code fences.
+of the file. It does not describe the result. A screen that has a design
+reference is shown by naming its mockup file; the plan does not reproduce
+its layout. Quoted text that contains headings or task fields is indented
+four spaces, because the checker does not know code fences.
 
 Builders, reviewers and QA get their part of the plan from
 `check_run.py --slice`, whose command their brief gives on its
@@ -263,6 +282,11 @@ Rules for tasks:
   `no`, or `yes` followed by text in parentheses; anything else (`No`,
   `yes`, `yes ()`, `maybe`) is refused. When a task has the line twice, the
   last counts.
+- An optional `- Design reference:` line on a `frontend-engineer` or
+  `generalist-engineer` task that builds a screen with a design reference:
+  the mockup files from `spec.md`, as comma-separated absolute paths, the one
+  exception to paths being relative to the worktree. The checker ignores the
+  line, and `--slice builder:T<n>` prints it with the task.
 
 ## ledger.md
 

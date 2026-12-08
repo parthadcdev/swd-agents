@@ -61,6 +61,18 @@ In the project you want work done in:
 /swd:build <your requirement>
 ```
 
+If you already have UI mockups inside your project folder, HTML files or
+images (`.html`, `.htm`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` or
+`.svg`), give their paths with the requirement; they need not be
+committed. The principal records them in `spec.md` as design
+references, the architect points the plan at them instead of redrawing
+the screens, and the builder of each screen opens the mockup and builds
+to it, reusing only the structure and styling of an HTML mockup, never
+its scripts, event handlers or links to resources outside the project.
+A path outside the project folder, or any other kind of file, is left
+out, and the principal says so. A link, such as a Figma URL, is not
+read. Nothing compares the finished screen with the mockup.
+
 ## First time in a project
 
 Run `/swd:setup` once. Agents work in the background, where nobody can

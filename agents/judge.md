@@ -73,13 +73,16 @@ answer, has no standing.
 2. **Read** what the question turns on, by file and line.
 3. **Decide.** On the plan: does the `## Outcome` section, taken as the
    finished result, satisfy every acceptance criterion in `spec.md`; do
-   the tasks' `- Outcome:` lines add up to it; does each command a
-   checker will run stay within the limits below; does each task's
+   the tasks' `- Outcome:` lines add up to it; does each command a checker
+   will run stay within the limits below; does each task's
    `- Trust boundary:` line match what the plan and the spec show; and do
-   the tasks own every file the change needs? On a ruling: which course the spec, the
-   standards and the evidence in the run folder support, and what it
-   costs if wrong. On a ruling that touches input that reaches a shell,
-   hold the command to the same limits.
+   the tasks own every file the change needs? An `## Outcome` that names a
+   design reference for a screen shows that screen; it is not a
+   description. A screen with no design reference that is only described
+   still does not hold. On a ruling: which course the spec, the standards
+   and the evidence in the run folder support, and what it costs if wrong.
+   On a ruling that touches input that reaches a shell, hold the command to
+   the same limits.
 
    The limits are the ones Design step 4 of the build playbook sets.
    Every command a checker will run is of one of two kinds.
