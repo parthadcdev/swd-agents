@@ -66,13 +66,18 @@ def unencoded_text_io(source):
 
 FABLE = "claude-fable-5-2"
 OPUS = "claude-opus-5-5"
+OPUS_56 = "claude-opus-5-6"
 SONNET = "claude-sonnet-5-5"
 HAIKU = "claude-haiku-5-5"
+CONDUCTORS = (FABLE, OPUS_56, OPUS)  # what `opus` and a project with nothing stored accept
+OPUS_56_FORMS = (OPUS_56, "claude-opus-5-6[1m]", "us.anthropic.claude-opus-5-6-v1:0", "Claude-Opus-5-6")
+NOT_CONDUCTORS = ("claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-4", "claude-opus-5-7",
+                  "claude-opus-5-60", "claude-opus-5-50", "claude-fable-5-21")
 
 MESSAGE = ("swd: this session stays on Fable 5.2, because the principal runs on it and swd mode is on in "
            "this session. To switch anyway, run /swd:off.")
-OPUS_MESSAGE = ("swd: this session stays on Fable 5.2 or Opus 5.5, because the principal of this project runs "
-                "on them and swd mode is on in this session. To switch anyway, run /swd:off.")
+OPUS_MESSAGE = ("swd: this session stays on Fable 5.2, Opus 5.6 or Opus 5.5, because the principal of this project "
+                "runs on them and swd mode is on in this session. To switch anyway, run /swd:off.")
 
 ON_SENTENCE = (
     "The principal of an swd run runs on Fable 5.2. Check which model you are running on, only from your "
@@ -83,14 +88,14 @@ ON_SENTENCE = (
     "are on and that the run continues once the user runs /model fable and sends a message, and stop.")
 
 ON_OPUS_SENTENCE = (
-    "The principal of an swd run in this project runs on Fable 5.2 or Opus 5.5. "
+    "The principal of an swd run in this project runs on Fable 5.2, Opus 5.6 or Opus 5.5. "
     "Check which model you are running on, only from your own system and session information, at the start "
     "of every turn and again before every action that changes anything outside your own reply, such as a "
     "dispatch, ruling, commit, merge, push, reply on a pull request or write to the run folder; if you cannot "
-    "tell, it is neither; if it is neither Fable 5.2 nor Opus 5.5, do no principal work and change nothing for "
-    "the run outside your own reply: say which model you are on and that the run continues once the user runs "
-    "/model fable or /model opus and sends a message, and stop. On Opus 5.5, dispatch the Fable judge where "
-    "the build playbook says.")
+    "tell, it is none of them; if it is none of them, do no principal work and change nothing for the run "
+    "outside your own reply: say which model you are on and that the run continues once the user runs "
+    "/model fable or /model opus and sends a message, and stop. When you are not on Fable 5.2, dispatch the "
+    "Fable judge where the build playbook says.")
 
 NOT_TOLD = "The hook was not told this session's folder, so only Fable 5.2 may conduct here."
 REFUSED = "The value must be fable or opus; nothing was stored. "
@@ -98,7 +103,7 @@ MISSING = object()  # an event without the field at all
 
 
 def where(key, setting):
-    models = "Fable 5.2 or Opus 5.5" if setting == "opus" else "Fable 5.2"
+    models = "Fable 5.2, Opus 5.6 or Opus 5.5" if setting == "opus" else "Fable 5.2"
     return f"{models} may conduct swd runs in {key}, its .swd/worktrees included."
 
 OFF = ("swd mode: off\n"
@@ -406,7 +411,7 @@ class ModeTest(unittest.TestCase):
 
 
 class SwitchTest(unittest.TestCase):
-    """With nothing stored, a switch from Fable 5.2 or Opus 5.5 to another model is cancelled while swd mode is on, and goes through with it off."""
+    """With nothing stored, a switch from Fable 5.2, Opus 5.6 or Opus 5.5 to another model is cancelled while swd mode is on, and goes through with it off."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -456,7 +461,7 @@ class SwitchTest(unittest.TestCase):
     def assertBlocked(self, result):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(result.stdout, "")
-        self.assertEqual(result.stderr.strip(), OPUS_MESSAGE)  # nothing is stored: both models conduct
+        self.assertEqual(result.stderr.strip(), OPUS_MESSAGE)  # nothing is stored: all three conduct
 
     # Cancelled
 
@@ -945,7 +950,7 @@ class ConductorTest(unittest.TestCase):
 
     # The reminder
 
-    def test_the_reminder_names_both_models_by_default_and_fable_alone_under_fable(self):
+    def test_the_reminder_names_all_three_models_by_default_and_fable_alone_under_fable(self):
         opus = self.on(self.q)  # nothing stored
         self.assertEqual(opus.strip().splitlines()[-1], ON_OPUS_SENTENCE)
         self.assertNotIn("conductor setting: opus", opus)
@@ -956,6 +961,7 @@ class ConductorTest(unittest.TestCase):
                 fable = self.prompt(cwd)
                 self.assertEqual(fable.strip().splitlines()[-1], ON_SENTENCE)
                 self.assertNotIn("Opus 5.5", fable)
+                self.assertNotIn("Opus 5.6", fable)
                 self.assertEqual(fable.splitlines()[:-1], opus.splitlines()[:-1])  # only the last line differs
         # another key with nothing stored, under p set to fable
         self.assertEqual(self.prompt(str(Path(self.p, "src"))).strip().splitlines()[-1], ON_SENTENCE)
@@ -967,63 +973,62 @@ class ConductorTest(unittest.TestCase):
 
     # The switch rule
 
-    def test_by_default_a_switch_between_fable_and_opus_goes_through_and_to_another_model_is_cancelled(self):
-        fables = (FABLE, "us.anthropic.claude-fable-5-2-v1:0")
-        opuses = (OPUS, "claude-opus-5-5[1m]")
-        others = (SONNET, HAIKU, "claude-opus-5-50")
-        for mode in (True, False):  # with swd mode off every switch goes through, and exits 0
-            if mode:
-                self.mode_on()
-            else:
-                self.flag().unlink()
-            for from_model in fables + opuses:
-                for to_model in fables + opuses:
-                    with self.subTest(mode=mode, from_model=from_model, to_model=to_model):
+    def assertSwitchRule(self):
+        """Every pair of conductors goes through; from each, a switch elsewhere is cancelled while mode is on."""
+        self.mode_on()
+        for from_model in CONDUCTORS:
+            for to_model in CONDUCTORS:
+                if from_model != to_model:
+                    with self.subTest(from_model=from_model, to_model=to_model):
                         self.assertAllowed(self.switch(self.worktree, from_model, to_model))
-                for to_model in others:
-                    with self.subTest(mode=mode, from_model=from_model, to_model=to_model):
-                        result = self.switch(self.p, from_model, to_model)
-                        if mode:
-                            self.assertBlocked(result, OPUS_MESSAGE)
-                        else:
-                            self.assertAllowed(result)
-
-    def test_under_opus_a_switch_between_fable_and_opus_is_allowed_both_ways(self):
-        self.conductor(self.p, "opus")
-        self.mode_on()
-        fables = (FABLE, "claude-fable-5-2[1m]", "us.anthropic.claude-fable-5-2-v1:0", "Claude-Fable-5-2")
-        opuses = (OPUS, "claude-opus-5-5[1m]", "us.anthropic.claude-opus-5-5-v1:0", "Claude-Opus-5-5")
-        for cwd in (self.p, self.worktree):
-            for fable in fables:
-                for opus in opuses:
-                    with self.subTest(cwd=cwd, fable=fable, opus=opus):
-                        self.assertAllowed(self.switch(cwd, fable, opus))
-                        self.assertAllowed(self.switch(cwd, opus, fable))
-
-    def test_under_opus_a_switch_from_either_to_another_model_is_cancelled(self):
-        self.conductor(self.p, "opus")
-        self.mode_on()
-        for from_model in (FABLE, OPUS, "claude-opus-5-5[1m]", "us.anthropic.claude-opus-5-5-v1:0",
-                           "claude-fable-5-2[1m]"):
-            for to_model in (SONNET, HAIKU, "claude-opus-5-50", "claude-fable-5-21", "claude-opus-5-4"):
+            for to_model in NOT_CONDUCTORS:
                 with self.subTest(from_model=from_model, to_model=to_model):
-                    self.assertBlocked(self.switch(self.worktree, from_model, to_model), OPUS_MESSAGE)
+                    self.assertBlocked(self.switch(self.p, from_model, to_model), OPUS_MESSAGE)
+
+    def test_by_default_a_switch_among_the_three_goes_through_and_to_another_model_is_cancelled(self):
+        self.assertSwitchRule()
+
+    def test_under_stored_opus_a_switch_among_the_three_goes_through_and_to_another_model_is_cancelled(self):
+        self.conductor(self.p, "opus")
+        self.assertSwitchRule()
+
+    def test_with_mode_off_no_switch_is_cancelled(self):
+        for setting in (None, "opus", "fable"):
+            if setting:
+                self.conductor(self.p, setting)
+            for from_model in CONDUCTORS:
+                for to_model in (*CONDUCTORS, "claude-sonnet-5-6"):
+                    with self.subTest(setting=setting, from_model=from_model, to_model=to_model):
+                        self.assertAllowed(self.switch(self.p, from_model, to_model))
+
+    def test_every_form_of_an_id_is_accepted_and_guarded(self):
+        self.mode_on()
+        forms = ("claude-fable-5-2[1m]", "us.anthropic.claude-fable-5-2-v1:0", "Claude-Fable-5-2",
+                 *OPUS_56_FORMS, "claude-opus-5-5[1m]", "us.anthropic.claude-opus-5-5-v1:0", "Claude-Opus-5-5")
+        for form in forms:
+            with self.subTest(form=form):
+                self.assertAllowed(self.switch(self.p, FABLE, form))
+                self.assertAllowed(self.switch(self.p, form, FABLE))
+                self.assertAllowed(self.switch(self.p, OPUS_56, form))
+                self.assertBlocked(self.switch(self.worktree, form, SONNET), OPUS_MESSAGE)
 
     def test_under_opus_a_switch_from_another_model_or_with_mode_off_is_allowed(self):
         self.conductor(self.p, "opus")
         self.assertAllowed(self.switch(self.p, OPUS, SONNET))  # swd mode off
         self.mode_on()
-        for from_model in ("claude-opus-5-50", SONNET, HAIKU, "claude-opus-5-4"):
+        for from_model in ("claude-opus-5-50", "claude-opus-5-60", SONNET, HAIKU, "claude-opus-5-4"):
             with self.subTest(from_model=from_model):
                 self.assertAllowed(self.switch(self.p, from_model, SONNET))
 
     def test_under_fable_the_switch_rule_is_as_in_0_9_0(self):
         self.conductor(self.p, "fable")
         self.mode_on()
-        for to_model in (OPUS, "claude-opus-5-5[1m]", "us.anthropic.claude-opus-5-5-v1:0", SONNET, HAIKU):
+        for to_model in (*OPUS_56_FORMS, OPUS, "claude-opus-5-5[1m]", "us.anthropic.claude-opus-5-5-v1:0", SONNET,
+                         HAIKU):
             self.assertBlocked(self.switch(self.p, FABLE, to_model), MESSAGE)
         for to_model in (SONNET, HAIKU, FABLE):
             self.assertAllowed(self.switch(self.p, OPUS, to_model))  # not from the principal's model
+            self.assertAllowed(self.switch(self.p, OPUS_56, to_model))
         self.flag().unlink()  # with swd mode off every one of these exits 0
         for to_model in (OPUS, SONNET, HAIKU):
             self.assertAllowed(self.switch(self.p, FABLE, to_model))
@@ -1056,6 +1061,7 @@ class ConductorTest(unittest.TestCase):
                       "letter case, is another key, which reads as `opus` unless it or a folder above it holds "
                       "another setting.", doc)
         self.assertNotIn("the default: Fable 5.2 alone", doc)
+        self.assertIn("the default: Fable 5.2, Opus 5.6 or Opus 5.5", doc)
 
     # A bad cwd never raises and never turns a cancel into an allow
 

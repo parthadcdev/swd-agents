@@ -4,7 +4,7 @@ principal on the models the project's conductor setting accepts.
 
 Reads the hook's JSON from stdin and dispatches on `hook_event_name`.
 
-The conductor setting is `opus` (the default: Fable 5.2 or Opus 5.5) or `fable` (Fable 5.2 alone),
+The conductor setting is `opus` (the default: Fable 5.2, Opus 5.6 or Opus 5.5) or `fable` (Fable 5.2 alone),
 one per project, in ~/.claude/swd-conductor/<sha256 of the project key>. The key is computed from
 the event's `cwd` text alone: the part before `.swd/worktrees/<name>`, otherwise the folder itself;
 text with a `..` component has no key and reads as `fable`. Nothing is resolved, no link is followed and nothing in the project is opened or listed. Only a missing entry reads as `opus`;
@@ -50,8 +50,8 @@ CONDUCTOR = Path.home() / ".claude" / "swd-conductor"
 STALE_SECONDS = 7 * 24 * 60 * 60
 MODEL_NAME = "Fable 5.2"
 MODEL_ID = "claude-fable-5-2"
-OPUS_NAME = "Opus 5.5"
-OPUS_ID = "claude-opus-5-5"
+OPUS_NAMES = "Opus 5.6 or Opus 5.5"
+OPUS_IDS = ("claude-opus-5-6", "claude-opus-5-5")
 LIMIT_SECONDS = 3  # at most half the PreModelSwitch timeout in hooks.json
 
 ON = f"""swd mode: on
@@ -64,7 +64,7 @@ progress, carry on under its playbook. The user leaves swd mode by sending "stop
 The principal of an swd run runs on {MODEL_NAME}. Check which model you are running on, only from your own system and session information, at the start of every turn and again before every action that changes anything outside your own reply, such as a dispatch, ruling, commit, merge, push, reply on a pull request or write to the run folder; if you cannot tell, it is not {MODEL_NAME}; if it is not {MODEL_NAME}, do no principal work and change nothing for the run outside your own reply: say which model you are on and that the run continues once the user runs /model fable and sends a message, and stop."""
 
 ON_OPUS = ON.rsplit("\n", 1)[0] + f"""
-The principal of an swd run in this project runs on {MODEL_NAME} or {OPUS_NAME}. Check which model you are running on, only from your own system and session information, at the start of every turn and again before every action that changes anything outside your own reply, such as a dispatch, ruling, commit, merge, push, reply on a pull request or write to the run folder; if you cannot tell, it is neither; if it is neither {MODEL_NAME} nor {OPUS_NAME}, do no principal work and change nothing for the run outside your own reply: say which model you are on and that the run continues once the user runs /model fable or /model opus and sends a message, and stop. On {OPUS_NAME}, dispatch the Fable judge where the build playbook says."""
+The principal of an swd run in this project runs on {MODEL_NAME}, {OPUS_NAMES}. Check which model you are running on, only from your own system and session information, at the start of every turn and again before every action that changes anything outside your own reply, such as a dispatch, ruling, commit, merge, push, reply on a pull request or write to the run folder; if you cannot tell, it is none of them; if it is none of them, do no principal work and change nothing for the run outside your own reply: say which model you are on and that the run continues once the user runs /model fable or /model opus and sends a message, and stop. When you are not on {MODEL_NAME}, dispatch the Fable judge where the build playbook says."""
 
 OFF = """swd mode: off
 swd mode has been turned off for this session. Handle requests normally from here on; the
@@ -75,12 +75,12 @@ The swd-mode hook could not delete its flag file, so swd mode is still on and sw
 
 ON_COMMANDS = ("swd:build", "swd:follow", "swd:on")
 CONDUCTOR_COMMAND = "swd:conductor"
-ACCEPTED = {"fable": (MODEL_ID,), "opus": (MODEL_ID, OPUS_ID)}
-MODELS = {"fable": MODEL_NAME, "opus": f"{MODEL_NAME} or {OPUS_NAME}"}
+ACCEPTED = {"fable": (MODEL_ID,), "opus": (MODEL_ID, *OPUS_IDS)}
+MODELS = {"fable": MODEL_NAME, "opus": f"{MODEL_NAME}, {OPUS_NAMES}"}
 REFUSAL = {
     "fable": (f"swd: this session stays on {MODEL_NAME}, because the principal runs on it and swd mode is on "
               "in this session. To switch anyway, run /swd:off."),
-    "opus": (f"swd: this session stays on {MODEL_NAME} or {OPUS_NAME}, because the principal of this project "
+    "opus": (f"swd: this session stays on {MODEL_NAME}, {OPUS_NAMES}, because the principal of this project "
              "runs on them and swd mode is on in this session. To switch anyway, run /swd:off."),
 }
 NOT_TOLD = f"The hook was not told this session's folder, so only {MODEL_NAME} may conduct here."
