@@ -4,10 +4,11 @@ This is the team's standing rule for which Claude model and effort level
 each agent runs at, and for how an agent is briefed. It applies to every
 swd run and to every agent in it.
 
-Source: Anthropic's guidance for Claude Fable 5.2 and Claude Opus 5.5
-(the model guide's sections "Migrating to Claude Fable 5.2" and
-"Migrating to Claude Opus 5.5").
-Taken: 2026-11-15.
+Source: Anthropic's guidance for Claude Fable 5.2, Claude Opus 5.6 and
+Claude Sonnet 5.6 (the model guide's sections "Migrating to Claude Fable
+5.2", "Migrating to Claude Opus 5.6" and "Migrating to Claude Sonnet
+5.6").
+Taken: 2026-12-21 (the Fable 5.2 section: 2026-11-15).
 
 Two rules here are not Anthropic's guidance: **Builders start on
 `sonnet`** and **The first failed check moves the task to `opus`**.
@@ -39,7 +40,7 @@ owner's rules, which are rules and not judgement calls. They are not a
 table to look up.
 
 - **The scout runs on `sonnet`, fixed, with no staffing row.** You
-  still choose the effort.
+  still choose the effort. Start it at `medium`.
 - **The debugger runs on `opus`, fixed, with no staffing row.** Start
   it at `medium`, as for the architect, and raise the effort, never
   the model, when it is dispatched again for the same bug. It runs
@@ -50,14 +51,16 @@ table to look up.
   never leave either to a default.
 - **Effort is the main control** for intelligence, time and cost. To
   get less thinking, lower the effort level; telling an agent to think
-  less does not work.
-- **Start from Opus 5.5 at `medium`** for design and review: the
+  less does not work. An effort level on the 5.6 models is not the same
+  amount of thinking as on the 5.5 models, so what a level cost and how
+  well it did before do not carry over.
+- **Start from Opus 5.6 at `medium`** for design and review: the
   architect, the code reviewer, the security reviewer and QA start from
-  Opus 5.5 at `medium`. At `medium` it matches or beats the previous
-  Opus at `high` on that work for about half the tokens, and agentic
-  coding and code review are where it gains most. `low` comes close on
-  several coding tasks at much lower cost, so use it for a check that
-  is well specified.
+  Opus 5.6 at `medium`.
+- **Builders and the scout start at `medium` effort.** `low` is for work
+  that is fully specified, such as a wording change, or a check that only
+  runs given commands and compares what they print. Sonnet 5.6 checks its
+  work less at lower effort.
 - **Builders start on `sonnet`.** A builder's first attempt is on
   `sonnet`: the five engineer roles and the docs writer. You still
   choose the effort. `haiku` stays for work that is mechanical and fully
@@ -83,11 +86,11 @@ table to look up.
   what the failure needs.
 - **Judge cost per completed task**, not per dispatch. A cheaper
   dispatch that needs more fix attempts is not cheaper.
-- **Fable 5.2 conducts, at `high`,** or Opus 5.5, which a project accepts
-  too unless `/swd:conductor fable` holds it to Fable 5.2 alone. Planning and
-  orchestrating other models is what Fable 5.2 does well. Dispatch
-  `fable` as a subagent only for work the others have failed at, and as
-  the judge of a conductor that is not on Fable 5.2.
+- **Fable 5.2 conducts, at `high`,** or Opus 5.6 or Opus 5.5, which a
+  project accepts too unless `/swd:conductor fable` holds it to Fable 5.2
+  alone. Planning and orchestrating other models is what Fable 5.2 does
+  well. Dispatch `fable` as a subagent only for work the others have failed
+  at, and as the judge of a conductor that is not on Fable 5.2.
 - **`xhigh` only where a gain has been shown:** the same task has
   failed at `high`.
 - **Brief with the goal and the reason**, and the constraints, not an

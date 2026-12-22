@@ -71,7 +71,7 @@ else
 fi
 
 # Every pilot starts on Fable 5.2 with --model fable: the build skill no longer asks for a model,
-# and the principal does no work on any other model than Fable 5.2 or Opus 5.5, which a folder with no conductor setting stored accepts
+# and the principal does no work on any other model than Fable 5.2, Opus 5.6 or Opus 5.5, which a folder with no conductor setting stored accepts
 # (skills/build/SKILL.md, **Your model.**).
 # User-level settings are left out so the run sees only this plugin: a user hook that rewrites
 # shell commands would stop them matching the allowlist above.

@@ -323,13 +323,13 @@ line of a finished run is a `done` event.
 
 It starts with five lines the principal writes in preflight:
 `Base commit: <sha>`, `Base branch: <name>`, `Branch: swd/<short-name>`,
-`Worktree: <path>` and `Conductor: Fable 5.2` or `Conductor: Opus 5.5`,
-the model the principal conducts on. Whenever the last `Conductor:` line
-does not name the model the principal is on, it appends a new one.
-`check_run.py --plan` and `--seal` read only the last, and report a run
-without one:
+`Worktree: <path>` and `Conductor: Fable 5.2`, `Conductor: Opus 5.6` or
+`Conductor: Opus 5.5`, the model the principal conducts on. Whenever the
+last `Conductor:` line does not name the model the principal is on, it
+appends a new one. `check_run.py --plan` and `--seal` read only the last,
+and report a run without one:
 
-    decisions.md: needs a line 'Conductor: Fable 5.2' or 'Conductor: Opus 5.5'; the principal records the model it conducts on
+    decisions.md: needs a line 'Conductor: Fable 5.2', 'Conductor: Opus 5.6' or 'Conductor: Opus 5.5'; the principal records the model it conducts on
 
 The check of a finished run does not ask for it, so a run from before
 0.10.0, which has none, still checks clean. Preflight housekeeping adds `Housekeeping: removed <n>,
@@ -401,7 +401,9 @@ While the last `Conductor:` line names a model other than Fable 5.2,
 `Judge unreachable:` line below the last `Plan checksum:` line, a value that
 is empty or a placeholder not counting:
 
-    decisions.md: the conductor is on Opus 5.5, so the plan needs the Fable judge: a 'Judge plan: ...' line, or 'Judge unreachable: ...', below the last 'Plan checksum:' line
+    decisions.md: the conductor is on Opus 5.6, so the plan needs the Fable judge: a 'Judge plan: ...' line, or 'Judge unreachable: ...', below the last 'Plan checksum:' line
+
+The line names the model the last `Conductor:` line gives.
 
 As with `Plan judged:`, a seal after a change to `staffing.md` alone needs
 no new judge line.
@@ -415,8 +417,8 @@ verdict is that the plan holds. Otherwise `check_run.py --seal`
 refuses, and the run stops as blocked, or, for a verdict that the plan
 does not hold, the plan goes back to the architect:
 
-    decisions.md: this run was started by /swd:queue and the conductor is on Opus 5.5, so the plan needs the Fable judge's verdict: the last 'Judge plan:' or 'Judge unreachable:' line below the last 'Plan checksum:' line must be 'Judge plan: ...'; 'Judge unreachable:' is not enough, and the run stops as blocked
-    decisions.md: this run was started by /swd:queue and the conductor is on Opus 5.5, so the plan needs the Fable judge's verdict that it holds: the last 'Judge plan:' line below the last 'Plan checksum:' line does not say 'the plan holds', and the conductor of such a run does not overrule it; the plan goes back to the architect
+    decisions.md: this run was started by /swd:queue on a model other than Fable 5.2, so the plan needs the Fable judge's verdict: the last 'Judge plan:' or 'Judge unreachable:' line below the last 'Plan checksum:' line must be 'Judge plan: ...'; 'Judge unreachable:' is not enough, and the run stops as blocked
+    decisions.md: this run was started by /swd:queue on a model other than Fable 5.2, so the plan needs the Fable judge's verdict that it holds: the last 'Judge plan:' line below the last 'Plan checksum:' line does not say 'the plan holds', and the conductor of such a run does not overrule it; the plan goes back to the architect
 
 A run started any other way seals as above. In a run `/swd:queue`
 started, `check_run.py --task` and the check of a finished run also
@@ -451,7 +453,7 @@ mode.
 | plan | architect | opus | medium | Design in an existing codebase |
 | T1 | generalist-engineer | sonnet | medium | Multistep change to the checker and its tests |
 | T2 | docs-writer | sonnet | low | Well-specified wording change |
-| review | code-reviewer, security-reviewer | opus | medium | Review is where Opus 5.5 gains most |
+| review | code-reviewer, security-reviewer | opus | medium | Review needs judgement across the whole change |
 | final | qa-engineer | opus | low | Runs commands and compares output |
 ```
 

@@ -35,19 +35,19 @@ Finish: pr
 - A `Model:` line, which earlier versions read, is ignored. Every run
   starts with the model the project's conductor setting
   (`/swd:conductor`) gives: `--model opus`, the default, or
-  `--model fable`. With nothing stored, a project accepts Fable 5.2 or
-  Opus 5.5, and `/swd:conductor fable` holds a project to Fable 5.2 alone.
-  The principal does no work on a model the setting does not accept. By
-  default a run starts on Opus 5.5, not on Fable 5.2 with a fallback,
-  because `--fallback-model` does not switch on a rate-limit or
-  usage-limit error, so a run out of Fable quota would not fall back. The
-  script prints
+  `--model fable`. With nothing stored, a project accepts Fable 5.2,
+  Opus 5.6 or Opus 5.5, and `/swd:conductor fable` holds a project to
+  Fable 5.2 alone. The principal does no work on a model the setting does
+  not accept. By default a run starts on the Opus that `--model opus`
+  gives, Opus 5.6 or Opus 5.5, not on Fable 5.2 with a fallback, because
+  `--fallback-model` does not switch on a rate-limit or usage-limit error,
+  so a run out of Fable quota would not fall back. The script prints
   `starting with --model <model>: <item>` before each run, and one line
   when it ignores a `Model:` line.
 - Every run the queue starts is unattended, and the queue marks it so
-  in that run's environment. When the conductor is on Opus 5.5 and the
-  Fable judge cannot be reached for the plan, the run stops as blocked
-  instead of judging the plan by itself, and the item is marked
+  in that run's environment. When the conductor is on Opus 5.6 or Opus 5.5
+  and the Fable judge cannot be reached for the plan, the run stops as
+  blocked instead of judging the plan by itself, and the item is marked
   `- [!]`. This rests on Claude Code passing the queue's marker on to
   the commands a run executes, which has not been tried on a live
   Claude Code; if it does not, the run judges the plan by itself and

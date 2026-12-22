@@ -9,7 +9,8 @@ chose: merged and pushed, in a pull request, or left on a branch.
 
 ## Requirements
 
-- Claude Code 2.1.321 or later (Fable 5.2 needs it)
+- Claude Code 2.1.321 or later (Fable 5.2 needs it). Opus 5.6 and
+  Sonnet 5.6 need Claude Code 2.1.354 or later
 - Python 3.9 or later (standard library only), for the hooks and the
   run's scripts. `/swd:setup` offers to install it on Windows.
 - git, and on Windows Git for Windows (see below)
@@ -238,11 +239,11 @@ session, use swd mode:
 
 ## Which model conducts
 
-The principal, the conductor of every run, runs on Fable 5.2 or Opus 5.5,
-whichever the session is on. With nothing stored, a project accepts
-Fable 5.2 or Opus 5.5, so a low Fable 5.2 quota needs no setting.
-`/swd:conductor fable` holds a project to Fable 5.2 alone, project by
-project:
+The principal, the conductor of every run, runs on Fable 5.2, Opus 5.6 or
+Opus 5.5, whichever the session is on. With nothing stored, a project
+accepts Fable 5.2, Opus 5.6 or Opus 5.5, so a low Fable 5.2 quota needs no
+setting. `/swd:conductor fable` holds a project to Fable 5.2 alone, project
+by project:
 
 ```
 /swd:conductor opus
@@ -250,7 +251,7 @@ project:
 /swd:conductor
 ```
 
-The first stores `opus`, which accepts the same two models as nothing
+The first stores `opus`, which accepts the same three models as nothing
 stored, the second holds the project to Fable 5.2 alone, and the third
 shows the current setting. Type it yourself in a session in the project.
 The reply's first line says what the hook did, such as
@@ -262,8 +263,16 @@ the reply starts `swd conductor: refused, still <current setting>`.
 The hold by `fable` works while the hook's reminder reaches the
 principal, which learns the setting only from that reminder. In a
 session where swd mode is off, or where the hook does not run or prints
-nothing, the principal sees no reminder and accepts Opus 5.5 too, even
-under `fable`.
+nothing, the principal sees no reminder and accepts Opus 5.6 and Opus 5.5
+too, even under `fable`.
+
+Opus 5.6 needs 30-day data retention, so under zero data retention use
+Opus 5.5, which stays accepted. It stays for other reasons too: some
+requests Opus 5.6 declines fall back to Opus 5.5 in the middle of a
+session, an older Claude Code can still give Opus 5.5 for `opus`, and
+runs from earlier versions record it. A fallback to any other Opus, such
+as Opus 4.8 or Opus 5, leaves the session on a model that is not
+accepted, and the principal stops.
 
 - The setting is kept per project in `~/.claude/swd-conductor/`, one
   file per project, named by a hash of the project's folder.
@@ -288,7 +297,8 @@ under `fable`.
   hook by name, but they are not a hard boundary, and no rule covers
   writing the file (see First time in a project).
 - Each run records the model it is conducted on in its `decisions.md`,
-  as `Conductor: Fable 5.2` or `Conductor: Opus 5.5`.
+  as `Conductor: Fable 5.2`, `Conductor: Opus 5.6` or
+  `Conductor: Opus 5.5`.
 
 ## Hand it a backlog
 
@@ -297,9 +307,9 @@ under `fable`.
   issues (`- [ ] #42`). Each finished item is ticked off with its pull
   request or branch; a blocked one is marked and the queue moves on. Run
   `/swd:setup` first: nobody is there to answer a permission prompt.
-  Every run the queue starts is unattended. A run on Opus 5.5 stops as
-  blocked when the Fable judge cannot be reached for its plan, and its
-  plan is sealed only on the judge's verdict that it holds.
+  Every run the queue starts is unattended. A run on Opus 5.6 or Opus 5.5
+  stops as blocked when the Fable judge cannot be reached for its plan, and
+  its plan is sealed only on the judge's verdict that it holds.
 - **`/swd:follow`** goes back to the pull requests earlier runs opened.
   It sends failing checks, and comments from the repository's owner,
   members and collaborators, through the team, pushes the fixes, and
@@ -396,7 +406,7 @@ Finish: pr. Comments set aside there are triaged again by `/swd:follow`.
 |---|---|---|
 | Principal engineer (`/swd:build`) | Coordinates | Clarifies, plans, judges the plan against the spec, chooses each agent's model and effort, dispatches, routes fixes, decides |
 | Scout | Reads | Reads the codebase before the architect designs and writes `context.md`, on Sonnet |
-| Debugger | Diagnoses | Reproduces a reported bug and proves its root cause before anyone plans a fix, and writes `diagnosis.md`, on Opus 5.5 |
+| Debugger | Diagnoses | Reproduces a reported bug and proves its root cause before anyone plans a fix, and writes `diagnosis.md`, on Opus |
 | Architect | Designs | Design, contracts and the task list |
 | Backend engineer | Builds | APIs, services, business logic |
 | Frontend engineer | Builds | Pages, components, client-side logic |
@@ -407,7 +417,7 @@ Finish: pr. Comments set aside there are triaged again by `/swd:follow`.
 | Code reviewer | Checks | Correctness, quality, performance |
 | Security reviewer | Checks | Security of the change |
 | QA engineer | Checks | Full test suite, the acceptance criteria and the plan's outcome |
-| Judge | Checks | On Fable 5.2, a verdict on the plan and on disputed or trust-boundary rulings, when the principal conducts on Opus 5.5 |
+| Judge | Checks | On Fable 5.2, a verdict on the plan and on disputed or trust-boundary rulings, when the principal conducts on Opus 5.6 or Opus 5.5 |
 
 Builders work test first and own the files the plan gives them. Checkers
 report findings and never edit code. A run uses only the roles its plan
@@ -445,14 +455,14 @@ raises a new one only in what the amendment changed, and a plan is read,
 not explored. In every pass it reads every task's `- Trust boundary:` line
 again, as it reads every command again: a `no` on a task that touches a
 trust boundary is blocking wherever it is, as far as the plan and the spec
-show it. In a run `/swd:queue` started on Opus 5.5, the seal accepts the
-plan only when, of the `Judge plan:` and `Judge unreachable:` lines below
-the last `Plan checksum:` line, the last is a `Judge plan:` line whose
-verdict is that the plan holds, and the principal never overrules the
-judge's verdict on the plan; that judge starts from `context.md` when
-there is one, which the scout wrote after reading the requirement. A seal
-after a change to `staffing.md` alone needs no new judge line. After two
-rejections of a
+show it. In a run `/swd:queue` started on a model other than Fable 5.2, the
+seal accepts the plan only when, of the `Judge plan:` and
+`Judge unreachable:` lines below the last `Plan checksum:` line, the last is
+a `Judge plan:` line whose verdict is that the plan holds, and the principal
+never overrules the judge's verdict on the plan; that judge starts from
+`context.md` when there is one, which the scout wrote after reading the
+requirement. A seal after a change to `staffing.md` alone needs no new judge
+line. After two rejections of a
 run's plan (the judge's verdicts or, on Fable 5.2, the principal's own
 judging), counted from the start of the run, amendments after the gate
 included, the next step is you, not the architect: an attended run stops
@@ -484,7 +494,7 @@ sealed again; `--task` and the check of a finished run do not read the line.
 When the requirement reports a bug, the principal dispatches the debugger
 (`swd:debugger`) first, in every mode: before the scout, the architect or, in
 quick mode, its own plan. The debugger reproduces the bug, proves its root
-cause and writes `diagnosis.md` in the run folder, on Opus 5.5 at `medium`
+cause and writes `diagnosis.md` in the run folder, on Opus at `medium`
 effort, with no staffing row. It never changes a file in the worktree: what it
 needs to reproduce the bug goes under the run folder's `scratch/`, and a
 command it runs never commits, pushes, publishes, deploys, sends anything to a
@@ -580,15 +590,15 @@ is small. A medium or higher finding on a pass is ruled on as before.
 
 ## Models
 
-- The principal runs on Fable 5.2 or Opus 5.5, or on Fable 5.2 alone in a
-  project set to `fable` (see Which model conducts).
+- The principal runs on Fable 5.2, Opus 5.6 or Opus 5.5, or on Fable 5.2
+  alone in a project set to `fable` (see Which model conducts).
   `/swd:build` and `/swd:follow` no longer ask for a model: the
   session's model conducts, at high effort, so start the session on an
   accepted model (`/model fable`, or `/model opus` unless the setting
   holds the project to Fable 5.2 alone). While swd mode is on, the hook's
   reminder on every message tells the principal which models the setting
-  accepts; with no reminder both are accepted, even in a project set to
-  `fable`. On any other model the
+  accepts; with no reminder all three are accepted, even in a project set
+  to `fable`. On any other model the
   principal does no work: it checks its model at the start of every
   turn and before every action that changes anything outside its reply
   (a commit, a merge or a push, for example), says which model it is
@@ -606,9 +616,9 @@ is small. A medium or higher finding on a pass is ruled on as before.
   switch away from the models the project's setting accepts, and says
   why; run `/swd:off` to switch anyway. Under `fable` that is any
   switch away from Fable 5.2, as in 0.9.0. By default, and under
-  `opus`, a switch between Fable 5.2 and Opus 5.5 is allowed either
-  way, and a switch from either to any other model is cancelled with
-  `swd: this session stays on Fable 5.2 or Opus 5.5, because the principal of this project runs on them and swd mode is on in this session. To switch anyway, run /swd:off.`
+  `opus`, a switch among Fable 5.2, Opus 5.6 and Opus 5.5 is allowed,
+  and a switch from any of them to any other model is cancelled with
+  `swd: this session stays on Fable 5.2, Opus 5.6 or Opus 5.5, because the principal of this project runs on them and swd mode is on in this session. To switch anyway, run /swd:off.`
   The hook reads no file
   in your project, so a repository you
   clone cannot lock your model. If it cannot read its input, or
@@ -619,9 +629,9 @@ is small. A medium or higher finding on a pass is ruled on as before.
   delete its flag file, and names the file), delete
   `~/.claude/swd-mode/<session id>` or start a new session with
   `claude --model <name>`; resuming this session keeps swd mode on.
-- **The Fable judge.** When the principal conducts on Opus 5.5, it
-  asks a Fable 5.2 subagent, the judge (`swd:judge`), for a verdict at
-  three points: the plan, before the seal and after each amendment; a
+- **The Fable judge.** When the principal conducts on Opus 5.6 or
+  Opus 5.5, it asks a Fable 5.2 subagent, the judge (`swd:judge`), for a
+  verdict at three points: the plan, before the seal and after each amendment; a
   ruling that touches a trust boundary (permissions, secrets, or input
   that reaches a shell); and a ruling a builder or a checker disputes.
   Its brief holds the question, never the principal's answer; it reads
@@ -634,20 +644,21 @@ is small. A medium or higher finding on a pass is ruled on as before.
   includes a judge that finds it is not on Fable 5.2), what happens
   depends on whether anyone attends the run. In a run you attend, the
   principal then judges alone, records `Judge unreachable:`, and the
-  run goes on. A run `/swd:queue` started on Opus 5.5 stops as blocked
-  instead, and its seal accepts the plan only on the judge's verdict
-  that the plan holds.
-  `check_run.py --seal` refuses to seal a plan conducted on Opus 5.5
-  without a `Judge plan:` or `Judge unreachable:` line since the last
-  seal; a seal with `plan.md` unchanged since the last one, such as
+  run goes on. A run `/swd:queue` started on a model other than
+  Fable 5.2 stops as blocked instead, and its seal accepts the plan only
+  on the judge's verdict that the plan holds.
+  `check_run.py --seal` refuses to seal a plan conducted on Opus 5.6 or
+  Opus 5.5 without a `Judge plan:` or `Judge unreachable:` line since the
+  last seal; a seal with `plan.md` unchanged since the last one, such as
   after a change to `staffing.md` or `spec.md` alone, needs none. That
   check is a reminder, not proof: it reads only lines the
   principal writes, so it cannot show that the judge was dispatched.
   On Fable 5.2 there is no judge.
 - `/swd:queue` starts every run with the model the project's conductor
   setting gives: `--model opus`, or `--model fable` under `fable`, and
-  prints it before each run. By default it starts on Opus 5.5 rather
-  than on Fable 5.2 with a fallback, because `--fallback-model` does
+  prints it before each run. By default it starts on the Opus that
+  `--model opus` gives, Opus 5.6 or Opus 5.5, rather than on Fable 5.2
+  with a fallback, because `--fallback-model` does
   not switch on a rate-limit or usage-limit error. It ignores a
   `Model:` line.
 - The model and effort for each task, review and check follow
@@ -660,10 +671,10 @@ is small. A medium or higher finding on a pass is ruled on as before.
   run, moves the task to `opus` before its fix is dispatched, and the
   `review` and `final` rows with it. From `opus` on, a failed fix
   raises the effort first. The architect, the reviewers and QA start on
-  Opus 5.5. This part of `standards/models.md` is the project owner's
+  Opus. This part of `standards/models.md` is the project owner's
   rule of 2026-11-17, not Anthropic's guidance, and no measurement
   supports it yet.
-- The debugger runs on Opus 5.5, fixed, with no staffing row: it runs
+- The debugger runs on Opus, fixed, with no staffing row: it runs
   before the plan exists, and the gate names the model and effort it
   ran on. It starts at `medium`, and when it is dispatched again for
   the same bug the effort is raised, never the model.

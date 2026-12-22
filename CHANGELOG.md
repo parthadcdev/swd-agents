@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.22.0
+
+- Opus 5.6 can conduct swd runs beside Opus 5.5. With nothing stored, and
+  under `opus`, a project now accepts Fable 5.2, Opus 5.6 or Opus 5.5;
+  `/swd:conductor fable` still holds it to Fable 5.2 alone. The setting's
+  values stay `fable` and `opus`, and no stored entry is migrated.
+- Before, a principal on Opus 5.6, which `opus` gives on Claude Code
+  2.1.354, was turned away, and `/swd:queue` runs stalled.
+- Opus 5.5 stays accepted because Opus 5.6 needs 30-day data retention, so
+  zero data retention means Opus 5.5; because some requests Opus 5.6
+  declines fall back to Opus 5.5 in the middle of a session; and because
+  runs from earlier versions record it. A fallback to any other Opus, such
+  as Opus 4.8 or Opus 5, stops the principal.
+- While swd mode is on, a switch among the three models goes through and
+  one to any other model is still cancelled (`/swd:off` lets it through).
+- `check_run.py --plan` and `--seal` accept `Conductor: Opus 5.6`, and the
+  Fable judge's rules are the same on either Opus. In a run `/swd:queue`
+  started with `--model opus`, the seal's two refusals now say it was
+  started on a model other than Fable 5.2: the queue passes the alias and
+  does not know which Opus it gives.
+- `standards/models.md` follows Anthropic's guidance for Opus 5.6 and
+  Sonnet 5.6. The architect, the reviewers and QA start from Opus 5.6 at
+  `medium`. Builders and the scout start at `medium` effort, and `low` is
+  for work that is fully specified, such as a wording change. An effort
+  level on the 5.6 models is not the same amount of thinking as on the 5.5
+  models, so earlier cost and quality expectations do not carry over. The
+  owner's two rules are kept: builders start on `sonnet`, and the first
+  failed check moves the task to `opus`.
+- Opus 5.6 and Sonnet 5.6 need Claude Code 2.1.354 or later. The plugin
+  itself still needs 2.1.321.
+- Agent prompts are unchanged, and no permission rule is added.
+
 ## 0.21.1
 
 - `frontend-engineer` and `generalist-engineer` count a `Design reference:`
