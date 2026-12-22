@@ -229,6 +229,12 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("Conductor: Opus 5.5", page)
         self.assertNotIn("Fable 5.2", page)
 
+    def test_an_opus_5_6_conductor_shows_as_the_badge(self):
+        (self.run_dir / "decisions.md").write_text("Conductor: Opus 5.5\nConductor: Opus 5.6\n", encoding="utf-8")
+        page = self.dash.render(self.run_dir)
+        self.assertIn('<span class="badge">Conductor: Opus 5.6</span>', page)
+        self.assertNotIn("Opus 5.5", page)
+
     def test_read_staffing_never_raises(self):
         self.assertEqual(self.dash.read_staffing(self.run_dir), {})
         (self.run_dir / "staffing.md").mkdir()

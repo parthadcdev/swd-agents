@@ -1,4 +1,5 @@
 """Tests for scripts/check_run.py. Run from the repo root: python3 -m unittest tests.test_check_run"""
+import functools
 import os
 import re
 import subprocess
@@ -192,6 +193,16 @@ def replace(path, old, new):
     text = path.read_text(encoding="utf-8")
     assert old in text, f"{old!r} not in {path}"
     path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def on_either_opus(test):
+    """Run the test once on each accepted Opus, each time in a fresh folder: the judge rules are the same on both."""
+    @functools.wraps(test)
+    def both(self):
+        for self.opus in ("Opus 5.6", "Opus 5.5"):
+            with self.subTest(self.opus), tempfile.TemporaryDirectory() as self.tmp:
+                test(self)
+    return both
 
 
 class CheckRunTest(unittest.TestCase):
@@ -1268,11 +1279,11 @@ class CheckRunTest(unittest.TestCase):
 
     # --- the conductor and the Fable judge (0.10.0) --------------------------------------------
 
-    CONDUCTOR = ("decisions.md: needs a line 'Conductor: Fable 5.2' or 'Conductor: Opus 5.5'; "
+    CONDUCTOR = ("decisions.md: needs a line 'Conductor: Fable 5.2', 'Conductor: Opus 5.6' or 'Conductor: Opus 5.5'; "
                  "the principal records the model it conducts on")
 
-    def judge_message(self, value="Opus 5.5"):
-        return (f"decisions.md: the conductor is on {value}, so the plan needs the Fable judge: "
+    def judge_message(self, value=None):
+        return (f"decisions.md: the conductor is on {value or self.opus}, so the plan needs the Fable judge: "
                 "a 'Judge plan: ...' line, or 'Judge unreachable: ...', below the last 'Plan checksum:' line")
 
     def append(self, run, text):
@@ -1280,7 +1291,7 @@ class CheckRunTest(unittest.TestCase):
             f.write(text)
 
     def on_opus(self, run):
-        replace(run / "decisions.md", "Conductor: Fable 5.2\n", "Conductor: Opus 5.5\n")
+        replace(run / "decisions.md", "Conductor: Fable 5.2\n", f"Conductor: {self.opus}\n")
 
     def seals(self, run):
         return len(self.cr.SEAL_RE.findall((run / "decisions.md").read_text(encoding="utf-8")))
@@ -1288,7 +1299,9 @@ class CheckRunTest(unittest.TestCase):
     def test_plan_needs_a_real_conductor_line(self):
         lines = {"missing": "", "empty": "Conductor: \n", "spaces": "Conductor:    \n",
                  "placeholder": "Conductor: TODO\n", "another model": "Conductor: Sonnet 5.5\n",
-                 "lower case": "Conductor: opus 5.5\n"}
+                 "lower case": "Conductor: opus 5.5\n",
+                 "another Opus": "Conductor: Opus 5.7\n", "no version": "Conductor: Opus\n",
+                 "Sonnet 5.6": "Conductor: Sonnet 5.6\n"}
         for name, line in lines.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, run = make_run(tmp)
@@ -1296,10 +1309,13 @@ class CheckRunTest(unittest.TestCase):
                 plan = self.cli("--plan", str(run))
                 self.assertEqual((plan.returncode, plan.stdout.splitlines()), (1, [self.CONDUCTOR]))
                 self.assertEqual(self.cr.check_conductor(run), [self.CONDUCTOR])
+                self.append(run, "Judge plan: the plan holds\n")   # so --seal has only the conductor to refuse
+                seal = self.cli("--seal", str(run))
+                self.assertEqual((seal.returncode, seal.stdout.splitlines()), (1, [self.CONDUCTOR]))
 
-    def test_plan_accepts_either_conductor(self):
+    def test_plan_accepts_each_conductor(self):
         repo, run = make_run(self.tmp)
-        for value in ("Fable 5.2", "Opus 5.5"):
+        for value in ("Fable 5.2", "Opus 5.6", "Opus 5.5"):
             with self.subTest(value):
                 (run / "decisions.md").write_text(
                     re.sub(r"(?m)^Conductor: .*$", f"Conductor: {value}  ", (run / "decisions.md").read_text(encoding="utf-8")),
@@ -1308,16 +1324,18 @@ class CheckRunTest(unittest.TestCase):
                 plan = self.cli("--plan", str(run))
                 self.assertEqual((plan.returncode, plan.stdout), (0, ""))
 
+    @on_either_opus
     def test_the_last_conductor_line_counts(self):
         repo, run = make_run(self.tmp)
         self.append(run, "Conductor: Sonnet 5.5\n")
         self.assertEqual(self.cli("--plan", str(run)).stdout.splitlines(), [self.CONDUCTOR])
-        self.append(run, "Conductor: Opus 5.5\n")
+        self.append(run, f"Conductor: {self.opus}\n")
         self.assertEqual(self.cli("--plan", str(run)).stdout, "")
         self.assertEqual(self.cr.check_judge(run), [self.judge_message()])
         self.append(run, "Conductor: Fable 5.2\n")
         self.assertEqual(self.cr.check_judge(run), [])
 
+    @on_either_opus
     def test_seal_on_opus_needs_the_judge(self):
         repo, run = make_run(self.tmp)
         self.on_opus(run)
@@ -1325,6 +1343,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual((refused.returncode, refused.stdout.splitlines()), (1, [self.judge_message()]))
         self.assertEqual(self.seals(run), 0)
 
+    @on_either_opus
     def test_seal_on_opus_with_a_judge_line(self):
         for line in ("Judge plan: the plan holds (reports/judge-1.md)\n",
                      "Judge unreachable: Agent terminated early due to an API error\n"):
@@ -1337,6 +1356,7 @@ class CheckRunTest(unittest.TestCase):
                 self.assertEqual([l.split(":")[0] for l in sealed.stdout.splitlines()], ["sealed plan.md", "sealed staffing.md"])
                 self.assertEqual(self.seals(run), 1)
 
+    @on_either_opus
     def test_a_placeholder_judge_line_does_not_count(self):
         for line in ("Judge plan: TODO\n", "Judge plan:\n", "Judge unreachable:   \n", "Judge unreachable: n/a\n",
                      "Judge ruling: the ruling holds (reports/judge-1.md)\n",
@@ -1349,6 +1369,7 @@ class CheckRunTest(unittest.TestCase):
                 self.assertEqual((refused.returncode, refused.stdout.splitlines()), (1, [self.judge_message()]))
                 self.assertEqual(self.seals(run), 0)
 
+    @on_either_opus
     def test_a_judge_or_seal_line_hidden_inside_another_line_does_not_count(self):
         # str.splitlines() also breaks at these; decision() and Markdown viewers break only at \n.
         for sep in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " "):
@@ -1366,6 +1387,7 @@ class CheckRunTest(unittest.TestCase):
                 self.append(run, f"- note{sep}Plan checksum: {self.cr.plan_checksum(run, missing='')}\n")
                 self.assertEqual(self.cr.check_judge(run), [self.judge_message()])
 
+    @on_either_opus
     def test_a_judge_line_before_the_last_seal_does_not_cover_an_amended_plan(self):
         repo, run = make_run(self.tmp)
         self.on_opus(run)
@@ -1380,6 +1402,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
         self.assertEqual(self.seals(run), 2)
 
+    @on_either_opus
     def test_a_staffing_change_alone_reseals_on_opus_without_a_new_judge_line(self):
         repo, run = make_run(self.tmp)
         self.on_opus(run)
@@ -1427,11 +1450,11 @@ class CheckRunTest(unittest.TestCase):
 
     # --- a run /swd:queue started: SWD_UNATTENDED=<model> (0.11.0, contract C4) -----------------
 
-    UNATTENDED = ("decisions.md: this run was started by /swd:queue and the conductor is on Opus 5.5, so the plan needs "
+    UNATTENDED = ("decisions.md: this run was started by /swd:queue on a model other than Fable 5.2, so the plan needs "
                   "the Fable judge's verdict: the last 'Judge plan:' or 'Judge unreachable:' line below the last "
                   "'Plan checksum:' line must be 'Judge plan: ...'; 'Judge unreachable:' is not enough, "
                   "and the run stops as blocked")
-    NOT_HOLDING = ("decisions.md: this run was started by /swd:queue and the conductor is on Opus 5.5, so the plan needs "
+    NOT_HOLDING = ("decisions.md: this run was started by /swd:queue on a model other than Fable 5.2, so the plan needs "
                    "the Fable judge's verdict that it holds: the last 'Judge plan:' line below the last 'Plan checksum:' "
                    "line does not say 'the plan holds', and the conductor of such a run does not overrule it; "
                    "the plan goes back to the architect")
@@ -1451,6 +1474,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual([l.split(":")[0] for l in sealed.stdout.splitlines()], ["sealed plan.md", "sealed staffing.md"])
         self.assertEqual(self.seals(run), before + 1)
 
+    @on_either_opus
     def test_unattended_seal_on_opus_refuses_judge_unreachable(self):
         repo, run = make_run(self.tmp)
         self.on_opus(run)
@@ -1458,11 +1482,13 @@ class CheckRunTest(unittest.TestCase):
         self.assertSealRefused(run, "opus", self.UNATTENDED)
         self.assertSeals(run)   # the same run, started by hand, seals as in 0.10.0
 
+    @on_either_opus
     def test_unattended_seal_on_opus_with_no_judge_line_gives_only_the_unattended_line(self):
         repo, run = make_run(self.tmp)
         self.on_opus(run)
         self.assertSealRefused(run, "opus", self.UNATTENDED)
 
+    @on_either_opus
     def test_unattended_the_last_judge_line_since_the_seal_must_be_the_verdict(self):
         # The judge's verdict on an earlier version of the plan does not cover one it could not be reached for.
         refused = {"verdict, plan amended, then unreachable": ("Judge plan: the plan holds (reports/judge-1.md)\n", True,
@@ -1497,6 +1523,7 @@ class CheckRunTest(unittest.TestCase):
                 self.append(run, lines)
                 self.assertSeals(run, "opus")
 
+    @on_either_opus
     def test_unattended_the_verdict_must_say_the_plan_holds(self):
         for verdict in ("the plan does not hold: T3 must own tests/test_x.py (reports/judge-1.md)",
                         "the plan holds, mostly", "The plan holds", "the plan holds (reports/judge-1.md) mostly",
@@ -1514,6 +1541,7 @@ class CheckRunTest(unittest.TestCase):
                 self.append(run, f"Judge plan: {verdict}\n")
                 self.assertSeals(run, "opus")
 
+    @on_either_opus
     def test_unattended_a_placeholder_judge_plan_does_not_count(self):
         for line in ("Judge plan: TODO\n", "Judge plan:\n", "Judge plan:   n/a\n"):
             with self.subTest(line), tempfile.TemporaryDirectory() as tmp:
@@ -1522,6 +1550,7 @@ class CheckRunTest(unittest.TestCase):
                 self.append(run, line)
                 self.assertSealRefused(run, "opus", self.UNATTENDED)
 
+    @on_either_opus
     def test_unattended_a_judge_plan_before_the_last_seal_does_not_cover_an_amended_plan(self):
         repo, run = make_run(self.tmp)
         self.on_opus(run)
@@ -1535,6 +1564,7 @@ class CheckRunTest(unittest.TestCase):
         self.append(run, "Judge plan: the plan holds (reports/judge-2.md)\n")
         self.assertSeals(run, "opus")
 
+    @on_either_opus
     def test_unattended_a_staffing_change_alone_reseals_without_a_new_judge_line(self):
         repo, run = make_run(self.tmp)
         self.on_opus(run)
@@ -1546,6 +1576,7 @@ class CheckRunTest(unittest.TestCase):
         replace(run / "staffing.md", "| T1 | generalist-engineer | opus | medium |", "| T1 | generalist-engineer | opus | high |")
         self.assertSeals(run, "opus")
 
+    @on_either_opus
     def test_unattended_the_model_comes_from_the_queue_not_the_conductor_line(self):
         repo, run = make_run(self.tmp)   # <r7>: <r1> with a later 'Conductor: Fable 5.2' line
         self.on_opus(run)
@@ -1554,7 +1585,7 @@ class CheckRunTest(unittest.TestCase):
             with self.subTest(value):
                 self.assertSealRefused(run, value, self.UNATTENDED)
         self.assertSeals(run)
-        with tempfile.TemporaryDirectory() as tmp:   # the message names Opus 5.5, whatever the Conductor: line says
+        with tempfile.TemporaryDirectory() as tmp:   # the message names no Opus, whatever the Conductor: line says
             repo, run = make_run(tmp)
             self.append(run, "Conductor: Sonnet 5.5\nJudge unreachable: quota\n")
             self.assertSealRefused(run, "opus", self.CONDUCTOR, self.UNATTENDED)
@@ -1576,6 +1607,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertSeals(run, "fable")
         self.assertNotIn("Judge", (run / "decisions.md").read_text(encoding="utf-8"))
 
+    @on_either_opus
     def test_only_unset_or_empty_is_attended_and_any_other_value_is_opus(self):
         for value in (None, ""):   # attended: as in 0.10.0
             with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
@@ -1591,6 +1623,7 @@ class CheckRunTest(unittest.TestCase):
                 self.append(run, "Judge unreachable: Agent terminated early due to an API error\n")
                 self.assertSealRefused(run, value, self.UNATTENDED)
 
+    @on_either_opus
     def test_check_judge_in_process_ignores_the_environment(self):
         repo, run = make_run(self.tmp)
         self.on_opus(run)
@@ -1598,7 +1631,7 @@ class CheckRunTest(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"SWD_UNATTENDED": "opus"}):
             self.assertEqual(self.cr.check_judge(run), [])
             self.assertEqual(self.cr.check_judge(run, unattended=None), [])
-            self.assertEqual(self.cr.check_judge(run, unattended="Opus 5.5"), [self.UNATTENDED])
+            self.assertEqual(self.cr.check_judge(run, unattended="opus"), [self.UNATTENDED])
             self.assertEqual(self.cr.check_judge(run, unattended="Fable 5.2"), [])
 
     def test_a_finished_run_sealed_before_0_10_0_checks_clean_unattended(self):
@@ -1610,6 +1643,7 @@ class CheckRunTest(unittest.TestCase):
                 done = self.cli(*args, unattended=value)
                 self.assertEqual((done.returncode, done.stdout), (0, ""))
 
+    @on_either_opus
     def test_the_queue_changes_only_the_seal_and_the_unsealed_check(self):
         # A sealed Opus run whose plan changed since the seal, with only 'Judge unreachable:': the judge rule would
         # print something here, so equal output with and without the variable shows it is applied by --seal alone.

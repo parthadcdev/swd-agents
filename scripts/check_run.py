@@ -50,7 +50,7 @@ TASK_RE = re.compile(r"^### (T\d+): (.+)$")
 TASK_LIKE_RE = re.compile(r"^#+\s*T(ask)?\s*\d+\b", re.I)  # a heading that was meant to be a task
 BASE_RE = re.compile(r"^Base commit: (\S+)", re.M)
 FINISHES = ("merge-push", "pr", "branch")
-CONDUCTORS = ("Fable 5.2", "Opus 5.5")
+CONDUCTORS = ("Fable 5.2", "Opus 5.6", "Opus 5.5")
 SEAL_RE = re.compile(r"^Plan checksum: ([0-9a-f]{64})\s*$", re.M)
 STAFFING_SEAL_RE = re.compile(r"^Staffing checksum: ([0-9a-f]{64})\s*$", re.M)
 FIELD_RE = re.compile(r"^- (%s): (.*)$" % "|".join(TASK_FIELDS))
@@ -212,15 +212,16 @@ def check_finish_choice(run_dir):
 def check_conductor(run_dir):
     """For --plan and --seal only: a run from before 0.10.0 has no 'Conductor:' line and must still check clean."""
     if decision(run_dir, "Conductor") not in CONDUCTORS:
-        return ["decisions.md: needs a line 'Conductor: Fable 5.2' or 'Conductor: Opus 5.5'; the principal records the model it conducts on"]
+        return ["decisions.md: needs a line 'Conductor: Fable 5.2', 'Conductor: Opus 5.6' or 'Conductor: Opus 5.5'; the principal records the model it conducts on"]
     return []
 
 
 def check_judge(run_dir, unattended=None):
     """Before the seal: a conductor not on Fable 5.2 has the Fable judge's line (or its failure) since the last seal.
     A seal with plan.md unchanged since the last one (a change to staffing.md alone) needs no new line.
-    unattended is None (attended), or the model a run /swd:queue started is on, "Fable 5.2" or "Opus 5.5", which then
-    replaces the 'Conductor:' line. On Opus 5.5 nobody is there to judge instead, so the last judge line since the
+    unattended is None (attended), "Fable 5.2", or "opus", a run /swd:queue started on a model other than Fable 5.2;
+    the last two replace the 'Conductor:' line. The checker does not know which Opus the alias gave and does not need
+    to. On "opus" nobody is there to judge instead, so the last judge line since the
     seal must be the judge's own verdict that the plan holds; there every 'Judge unreachable:' line counts, an empty
     or placeholder one included, so a failed re-dispatch never leaves an earlier verdict in force."""
     value = decision(run_dir, "Conductor") if unattended is None else unattended
@@ -241,12 +242,12 @@ def check_judge(run_dir, unattended=None):
         return [] if judged else [f"decisions.md: the conductor is on {value}, so the plan needs the Fable judge: "
                                   "a 'Judge plan: ...' line, or 'Judge unreachable: ...', below the last 'Plan checksum:' line"]
     if not judged or judged[-1][0] != "Judge plan:":
-        return ["decisions.md: this run was started by /swd:queue and the conductor is on Opus 5.5, so the plan needs "
+        return ["decisions.md: this run was started by /swd:queue on a model other than Fable 5.2, so the plan needs "
                 "the Fable judge's verdict: the last 'Judge plan:' or 'Judge unreachable:' line below the last "
                 "'Plan checksum:' line must be 'Judge plan: ...'; 'Judge unreachable:' is not enough, "
                 "and the run stops as blocked"]
     if not re.fullmatch(r"the plan holds\.?(?: \(reports/judge-\d+\.md\))?", judged[-1][1]):
-        return ["decisions.md: this run was started by /swd:queue and the conductor is on Opus 5.5, so the plan needs "
+        return ["decisions.md: this run was started by /swd:queue on a model other than Fable 5.2, so the plan needs "
                 "the Fable judge's verdict that it holds: the last 'Judge plan:' line below the last 'Plan checksum:' "
                 "line does not say 'the plan holds', and the conductor of such a run does not overrule it; "
                 "the plan goes back to the architect"]
@@ -942,7 +943,7 @@ def main(argv=None):
     repo_dir = work_dir(run_dir, project_dir)  # git checks look at the run's worktree, not the user's copy
     # /swd:queue sets this to the model it started the run on; nothing in the run folder can change it.
     queue = os.environ.get("SWD_UNATTENDED", "")
-    unattended = None if not queue else "Fable 5.2" if queue == "fable" else "Opus 5.5"   # any other value fails closed
+    unattended = None if not queue else "Fable 5.2" if queue == "fable" else "opus"   # any other value fails closed
     unsealed = []
     if unattended and not SEAL_RE.search(read(run_dir / "decisions.md") or ""):
         unsealed = ["decisions.md: this run was started by /swd:queue and has no 'Plan checksum:' line: its plan was "

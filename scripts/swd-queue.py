@@ -14,9 +14,9 @@ switch on a usage limit. The script prints the model before each run; if the hoo
 loaded, it says so in one line and starts nothing. A `Model:` line, which
 earlier versions read, is ignored and the script says so once. Each item is run as its own `claude -p "/swd:build ..."`,
 pre-approved, so each starts with a fresh context, and with SWD_UNATTENDED set to that model
-(the value it passes to --model) in its environment, which check_run.py reads: on Opus 5.5 its
-seal then needs the Fable judge's own verdict that the plan holds, so a run whose judge could not
-be reached stops, and its --task and finished-run checks report a plan that was never sealed. When a run finishes the item becomes
+(the value it passes to --model) in its environment, which check_run.py reads: on a model other than
+Fable 5.2 its seal then needs the Fable judge's own verdict that the plan holds, so a run whose judge
+could not be reached stops, and its --task and finished-run checks report a plan that was never sealed. When a run finishes the item becomes
 `- [x] <item> — <where the work is>`; when it does not, `- [!] <item> — blocked: <run folder>`.
 Two failures in a row stop the queue: that usually means something systemic, such as missing
 permissions (run /swd:setup first). A summary is written to .swd/queue-report.md.

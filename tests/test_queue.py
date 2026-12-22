@@ -164,6 +164,8 @@ class QueueTest(unittest.TestCase):
         self.assertNotIn("SWD_UNATTENDED=1", doc)
         self.assertIn("`--model opus` by default, `--model fable` where the setting is `fable`", doc)
         self.assertNotIn("`--model fable` by default", doc)
+        self.assertIn("on a model other than Fable 5.2 its seal then needs", doc)
+        self.assertNotIn("Opus 5.5", doc)   # the queue does not know which Opus the alias gave
 
     @stubbed
     def test_an_issue_item_carries_the_issue_text_and_asks_for_a_closing_reference(self):
@@ -195,6 +197,7 @@ class QueueTest(unittest.TestCase):
     def test_every_run_starts_on_opus_without_a_model_line(self):
         result = self.work()
         self.assertNotIn("ignoring", result.stdout)
+        self.assertNotIn("Opus 5.5", result.stdout + result.stderr)
         args = [p.read_text(encoding="utf-8") for p in sorted(self.stub.glob("args-*.txt"))]
         self.assertEqual(len(args), 3)
         for line in args:
@@ -214,7 +217,7 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(len(args), 3)
         for line in args:
             self.assertIn("--model fable", line)
-            self.assertNotIn("opus", line)
+            self.assertNotIn("opus", line.replace(str(ROOT), ""))
         self.assertEqual(result.stdout.splitlines(), [
             "starting with --model fable: Add item_count to the cart", "- [x] Add item_count to the cart — swd/item-1",
             "starting with --model fable: #12", "- [x] #12 — swd/item-2",
