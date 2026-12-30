@@ -22,6 +22,7 @@ report in `reports/` must say `Verdict: pass`.
 | `staffing.md` | Principal | The agent, model and effort for each task, for the reviews and for the final check |
 | `ledger.md` | Principal only | One row per task: status, role, attempt count |
 | `activity.md` | Principal only | A timeline of the run, one line per event |
+| `start.lock` | `check_run.py --start` only | Nothing: it is the lock that lets one `--start` of the run work at a time. The first call makes it and it stays, so a refusal may leave an empty `start.lock` behind. Its being there means nothing: the system frees the lock when the call ends, after a crash too. Never delete it during a run: two calls could then both say yes |
 | `decisions.md` | Principal | Every ruling and assumption made after the gate |
 | `dashboard.html` | `swd-dashboard.py`, started by the principal | The live view of the run; never edited by hand |
 | `reports/*.md` | The agent that did the work | One report per piece of work |
@@ -372,7 +373,9 @@ the count. The last line of a finished run is a `done` event.
 **Starting a builder.** `check_run.py --start T<n> <run>` runs before every
 builder dispatch, fixes and resumed tasks included: dispatch only when it says
 yes. Run it one call at a time, never two in one message: it reads, then
-writes. Allowed, it prints `<T> may start`, appends the line below and exits 0:
+writes. It holds a lock on `start.lock` in the run folder from its first read
+to its write. A second call meanwhile does not wait: it is refused. Allowed, it
+prints `<T> may start`, appends the line below and exits 0:
 
     - HH:MM:SS start <T> <role> attempt <n>, checkpoint <state>
 
@@ -380,12 +383,80 @@ writes. Allowed, it prints `<T> may start`, appends the line below and exits 0:
 dependencies in a production run, `covered by checkpoint-<NNN>`; else
 `not due`. In a run sealed before 0.23.0 the line has no `, checkpoint <state>`
 part. It writes the `start` line, so nobody logs one by hand, and `swd-log.py`
-refuses it with `'start' is written only by check_run.py --start`. Refused, it
-prints every reason, one per line (the first two stop the check), appends
-nothing to `activity.md` and exits 1:
+refuses it with `'start' is written only by check_run.py --start`.
 
+Refused, it prints why, one reason per line with any character that cannot be
+printed shown escaped, appends nothing to `activity.md` and exits 1. It checks
+in stages, and a stage that refuses is the last one run. The first stage prints
+the first of these that holds:
+
+    another check_run.py --start of this run is working: run this one again once it has answered
+    start.lock: cannot be locked: <error>
     <T> is not in plan.md
     the plan is not sealed: no 'Plan checksum:' line in decisions.md
+
+The second line is for a `start.lock` that is a link (remove it) or a folder,
+that cannot be opened, or that is on a file system with no locks: `--start`
+never goes on without the lock. In place of the last line it can print the
+seal's own lines for a plan or staffing changed since it was sealed. The second
+stage prints what is wrong in the run's own files, and `--start` refuses until
+it is put right:
+
+    missing ledger.md
+    ledger.md line <n>: expected '| <task id> | <role> | <status> | <attempts> |' with a task of plan.md, the header or the separator
+    ledger.md line <n>: unknown status '<s>'
+    ledger.md line <n>: Attempts must be a number, got '<a>'
+    ledger.md line <n>: expected 4 columns, got <m>
+    ledger.md: <T> has <n> rows
+    ledger.md: no row for <T>
+    activity.md: cannot be read
+    activity.md line <n>: holds a carriage return or another hidden line separator
+    activity.md line <n>: expected '- HH:MM:SS <event> <detail>'
+    spec.md: needs a line 'Mode: quick', 'Mode: prototype' or 'Mode: production'
+    spec.md: needs exactly one line 'Mode: quick', 'Mode: prototype' or 'Mode: production', found <n>
+    decisions.md: has 'Worktree:' lines that differ: <a>, <b>
+    decisions.md: has 'Base commit:' lines that differ: <a>, <b>
+    decisions.md: has 'Branch:' lines that differ: <a>, <b>
+    decisions.md: needs a line 'Worktree: ...'
+    decisions.md: needs a line 'Branch: ...'
+    decisions.md: the worktree <path> is not there
+
+`--start` reads `ledger.md` strictly: every line that is not blank must be the
+header, the separator or a row of four cells, with its opening and closing `|`,
+whose id is a task of `plan.md`, one row per task. A note there, or a row for a
+task the plan no longer has, refuses. The `4 columns` line is only for a row
+whose last cells are empty and unspaced, such as
+`|T2|backend-engineer|in-review||`. `no row for <T>` is printed only when
+nothing else is wrong in `ledger.md`, and can name any task of the plan.
+
+In `decisions.md` it compares all lines of each of the keys `Worktree`,
+`Base commit` and `Branch`, whatever the white space before the key and around
+the colon; a line with no value differs from one with a value. A line with
+anything else before the key, such as `- Worktree: ...`, is not compared. Write
+each with exactly one space after the colon: any other spacing can refuse.
+`the worktree <path> is not there` is printed only when none of the five lines
+above it is.
+
+The two `activity.md line <n>` refusals are only for a run that starts by
+dependency. The first of them also refuses a file saved with Windows line
+endings (CRLF). The second is for a line, not blank, that does not have the
+form, whose event is unknown, or that is a `dispatch` naming nothing or a
+`start` not as `--start` writes it. The third stage is git, one of these three
+lines:
+
+    decisions.md: the worktree <path> is not the top of a git work tree on the branch <branch>
+    <worktree>: cannot read git history
+    <worktree>: cannot read git status
+
+The first is for a `Worktree:` that is a relative path or a folder that git
+does not name as the top of a work tree, such as a plain folder inside a
+project, and for a worktree where the run's `Branch:` is not checked out. The
+second also stands for a `Base commit:` that is missing, is not a commit id or
+has more text after it, a folder in no repository or with no commit yet, a
+checked-out branch git cannot name, and a commit subject that is not UTF-8; the
+third also for a file name that is not UTF-8. The last stage prints every
+reason that holds:
+
     <T> is still being worked on: <agent>, <agent>
     <T> depends on <D>, which is not committed: <why>
     <T> shares <file> with <O>, which is <status>
@@ -396,20 +467,20 @@ nothing to `activity.md` and exits 1:
     a checkpoint is due and <n> task commits have none: start nothing new until it has run
     <W>'s Check waits to run again without the uncommitted changes of <O>: start nothing new until it has
 
-In place of the second line it can print the seal's own lines for a plan or
-staffing changed since it was sealed. `<why>` is `its ledger row is <status>`,
-`no '<D>:' commit since the base`, `uncommitted changes in <file>`,
-`it is being built` or `it is not in plan.md`. The last three reasons hold
-first starts only, never a fix or a resumed task. It also refuses when it
-cannot read what it decides from (`missing ledger.md` or a ledger line,
-`activity.md: cannot be read` or `cannot be written`, git's history or status,
-and in an older run a task with no wave number). The
-design-decision reasons are under `## decisions.md`. In a run sealed before
-0.23.0 `--start` answers by waves, with these in place of the dependency line:
+`<why>` is `its ledger row is <status>`, `no '<D>:' commit since the base`,
+`uncommitted changes in <file>`, `it is being built` or `it is not in plan.md`.
+The last three reasons hold first starts only, never a fix or a resumed task.
+The design-decision reasons are under `## decisions.md`. With no reason left, a
+`start` line that cannot be written still refuses, with
+`activity.md: cannot be written: <error>`. In a run sealed before 0.23.0
+`--start` answers by waves, with these in place of the dependency line:
 
     <T> is in wave <w>, and <O> of wave <v> is not committed: <why>
     <T> is in wave <w>, and the last wave-<v> run of the test suite did not pass
     <T> is in wave <w>, and there is no wave-<v> run
+
+When a task there has no wave number,
+`plan.md: every task needs a wave number` stands in place of the three.
 
 **Checkpoints.** A production run that starts by dependency runs the plan's
 `Test command:` with `swd-test.py <run> checkpoint` between tasks. One is due
@@ -598,7 +669,9 @@ on standard error.
 part of a seal block: on the line straight after a `Plan checksum:` line, or
 after the `Staffing checksum:` line that follows one. Quoted text in
 `decisions.md` is indented, and the first line added after a seal is never
-quoted text.
+quoted text. Indenting is not enough for a quoted line that begins with
+`Worktree:`, `Base commit:` or `Branch:`: put something before the key, such as
+`> `, or `--start` refuses when its value differs from the run's own.
 
 **Failed parts and design decisions.** A report with `Verdict: fail` names the
 part of each finding that fails it (**Parts**, under `## Checker reports`).

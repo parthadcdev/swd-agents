@@ -28,17 +28,18 @@ run to a fuller mode.
 
 Run the focused tests and the Check with a command from your brief, not by
 hand. The project's test command has no such line: run it as written. For steps
-3 and 5 use the command on its `Run focused tests with:` line, given only the
-tests for what you are changing. Before you return, run the task's full Check
-once with the command on its `Run tests with:` line, and again after any later
-edit. With no `Run focused tests with:` line, or a path it refuses, use the
-full Check in steps 3 and 5 too. Each command from your brief runs in the
-worktree and records the real output and result in the run folder, in the order
-they happened. In a run that starts by dependency the record's `Kind:` line
-says whether the run was focused or the full Check; a focused run never stands
-for the Check. That record, a failing run followed by a passing full Check, is
-what proves the test came first; a focused run or a Check you make by hand
-proves nothing to the reviewer. Copy what the commands print into your report.
+3 and 5 use the command on your brief's `Run focused tests with:` line, given
+only the tests for what you are changing. Before you return, run the task's
+full Check once with the command on its `Run tests with:` line, and again after
+any later edit. With no `Run focused tests with:` line, or a path it refuses,
+use the full Check in steps 3 and 5 too. Each command from your brief runs in
+the worktree and records the real output and result in the run folder, in the
+order they happened. In a run that starts by dependency the record's `Kind:`
+line says whether the run was focused or the full Check; a focused run never
+stands for the Check. That record, a failing run followed by a passing full
+Check, is what proves the test came first; a focused run or a Check you make by
+hand proves nothing to the reviewer. Copy what the commands print into your
+report.
 
 Change only the files your task owns. If you need a change in a file you do
 not own, stop and say exactly what you need under `## Concerns`.

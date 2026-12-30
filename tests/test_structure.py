@@ -4984,7 +4984,8 @@ NEEDLES_023 = {
     "standards/quick.md": STEPS_023 + (
         "The project's test command still runs too, as the plan's `Test command:` line writes it: confirm both pass.",
         "Run the focused tests and the Check with a command from your brief, not by hand.",
-        "The project's test command has no such line: run it as written.",
+        "The project's test command has no such line: run it as written. For steps 3 and 5 use the command on your "
+        "brief's `Run focused tests with:` line,",
         "a focused run or a Check you make by hand proves nothing to the reviewer",
     ),
     "standards/models.md": ("a failed run of the test suite for a checkpoint",),
@@ -5268,22 +5269,68 @@ RULES_023 = {
         "A `resume` line empties the count.",
         "`<state>` is `failed`; else `due, <n> uncovered`; else, for a task with dependencies in a production run, "
         "`covered by checkpoint-<NNN>`; else `not due`.",
-        "Refused, it prints every reason, one per line (the first two stop the check), appends nothing to "
-        "`activity.md` and exits 1: <T> is not in plan.md the plan is not sealed: no 'Plan checksum:' line in "
-        "decisions.md <T> is still being worked on:",
+        "| `start.lock` | `check_run.py --start` only | Nothing: it is the lock that lets one `--start` of the run "
+        "work at a time. The first call makes it and it stays, so a refusal may leave an empty `start.lock` behind. Its "
+        "being there means nothing: the system frees the lock when the call ends, after a crash too. Never delete it "
+        "during a run: two calls could then both say yes |",
+        "It holds a lock on `start.lock` in the run folder from its first read to its write. A second call meanwhile "
+        "does not wait: it is refused.",
+        "Refused, it prints why, one reason per line with any character that cannot be printed shown escaped, appends "
+        "nothing to `activity.md` and exits 1. It checks in stages, and a stage that refuses is the last one run.",
+        "The first stage prints the first of these that holds: another check_run.py --start of this run is working: "
+        "run this one again once it has answered start.lock: cannot be locked: <error> <T> is not in plan.md the plan "
+        "is not sealed: no 'Plan checksum:' line in decisions.md",
+        "The second line is for a `start.lock` that is a link (remove it) or a folder, that cannot be opened, or that "
+        "is on a file system with no locks: `--start` never goes on without the lock.",
+        "The second stage prints what is wrong in the run's own files, and `--start` refuses until it is put right: "
+        "missing ledger.md ledger.md line <n>: expected '| <task id> | <role> | <status> | <attempts> |' with a task "
+        "of plan.md, the header or the separator ledger.md line <n>: unknown status '<s>' ledger.md line <n>: Attempts "
+        "must be a number, got '<a>' ledger.md line <n>: expected 4 columns, got <m> ledger.md: <T> has <n> rows "
+        "ledger.md: no row for <T> activity.md: cannot be read activity.md line <n>: holds a carriage return or another "
+        "hidden line separator activity.md line <n>: expected '- HH:MM:SS <event> <detail>' spec.md: needs a line "
+        "'Mode: quick', 'Mode: prototype' or 'Mode: production' spec.md: needs exactly one line 'Mode: quick', 'Mode: "
+        "prototype' or 'Mode: production', found <n> decisions.md: has 'Worktree:' lines that differ: <a>, <b> "
+        "decisions.md: has 'Base commit:' lines that differ: <a>, <b> decisions.md: has 'Branch:' lines that differ: "
+        "<a>, <b> decisions.md: needs a line 'Worktree: ...' decisions.md: needs a line 'Branch: ...' decisions.md: the "
+        "worktree <path> is not there",
+        "`--start` reads `ledger.md` strictly: every line that is not blank must be the header, the separator or a row "
+        "of four cells, with its opening and closing `|`, whose id is a task of `plan.md`, one row per task.",
+        "A note there, or a row for a task the plan no longer has, refuses.",
+        "The `4 columns` line is only for a row whose last cells are empty and unspaced, such as "
+        "`|T2|backend-engineer|in-review||`.",
+        "`no row for <T>` is printed only when nothing else is wrong in `ledger.md`, and can name any task of the plan.",
+        "In `decisions.md` it compares all lines of each of the keys `Worktree`, `Base commit` and `Branch`, whatever "
+        "the white space before the key and around the colon; a line with no value differs from one with a value.",
+        "A line with anything else before the key, such as `- Worktree: ...`, is not compared.",
+        "Write each with exactly one space after the colon: any other spacing can refuse.",
+        "Indenting is not enough for a quoted line that begins with `Worktree:`, `Base commit:` or `Branch:`: put something "
+        "before the key, such as `> `, or `--start` refuses when its value differs from the run's own.",
+        "`the worktree <path> is not there` is printed only when none of the five lines above it is.",
+        "The two `activity.md line <n>` refusals are only for a run that starts by dependency.",
+        "The first of them also refuses a file saved with Windows line endings (CRLF).",
+        "The second is for a line, not blank, that does not have the form, whose event is unknown, or that is a "
+        "`dispatch` naming nothing or a `start` not as `--start` writes it.",
+        "The third stage is git, one of these three lines: decisions.md: the worktree <path> is not the top of a git "
+        "work tree on the branch <branch> <worktree>: cannot read git history <worktree>: cannot read git status",
+        "The first is for a `Worktree:` that is a relative path or a folder that git does not name as the top of a work "
+        "tree, such as a plain folder inside a project, and for a worktree where the run's `Branch:` is not checked out.",
+        "The second also stands for a `Base commit:` that is missing, is not a commit id or has more text after it, a "
+        "folder in no repository or with no commit yet, a checked-out branch git cannot name, and a commit subject that "
+        "is not UTF-8; the third also for a file name that is not UTF-8.",
+        "The last stage prints every reason that holds: <T> is still being worked on:",
         "<T> shares <file> with <O>, which is being built",
         "<T> shares <file> with <O>, which has uncommitted changes",
-        "In place of the second line it can print the seal's own lines for a plan or staffing changed since it was "
+        "In place of the last line it can print the seal's own lines for a plan or staffing changed since it was "
         "sealed.",
         "`<why>` is `its ledger row is <status>`, `no '<D>:' commit since the base`, `uncommitted changes in <file>`, "
         "`it is being built` or `it is not in plan.md`.",
-        "It also refuses when it cannot read what it decides from (`missing ledger.md` or a ledger line, "
-        "`activity.md: cannot be read` or `cannot be written`, git's history or status, and in an older run a task "
-        "with no wave number).",
+        "With no reason left, a `start` line that cannot be written still refuses, with "
+        "`activity.md: cannot be written: <error>`.",
         "The design-decision reasons are under `## decisions.md`.",
         "In a run sealed before 0.23.0 `--start` answers by waves, with these in place of the dependency line:",
         "<T> is in wave <w>, and the last wave-<v> run of the test suite did not pass",
         "<T> is in wave <w>, and there is no wave-<v> run",
+        "When a task there has no wave number, `plan.md: every task needs a wave number` stands in place of the three.",
         "A production run that starts by dependency runs the plan's `Test command:` with `swd-test.py <run> "
         "checkpoint` between tasks.",
         # swd-test.py
@@ -5363,6 +5410,8 @@ RULES_023 = {
 OWNED_023 = tuple(NEEDLES_023)
 GONE_023 = (
     "During a wave", "when the wave ends", "between waves", "One commit per wave", "test suite for a wave",
+    "the first two stop the check", "It also refuses when it cannot read",
+    "one line or the other", "with no `.git` of its own", "prints everything wrong in the run's own files",
     "alone in wave 1", "two tasks of the same wave", "two tasks of one wave", "tasks and waves",
     "should be anchored", "commands too; for them, test paths stand in place", "two tasks each wait for the other",
     "usually in the last wave", "Wave 1 runs first", "task list in waves", "Tasks in the same wave run",
