@@ -3,7 +3,7 @@
 
     python3 check_run.py --plan <run_dir>      check spec.md, plan.md, the Kind line and, in a bug run, diagnosis.md and the 'Conductor:' line only (before the gate)
     python3 check_run.py --seal <run_dir>      check the plan, the Kind line and, in a bug run, diagnosis.md, the 'Plan judged:' line, staffing.md and, on a conductor other than Fable 5.2, the Fable judge's line and, in a run /swd:queue started, the judge's own verdict that the plan holds, then record the checksums of the plan and of staffing.md in decisions.md
-    python3 check_run.py --start T1 <run_dir>  before any builder dispatch: say whether the task may start and, if so, write its 'start' line to activity.md
+    python3 check_run.py --start T1 <run_dir>  before any builder dispatch: say whether the task may start and, if so, write its 'start' line to activity.md; in a run that starts by dependency, first record the parts a failing review names as 'Failed part:' lines in decisions.md
     python3 check_run.py --task T1 <run_dir>   check a returned task's changes before review and, in a run that starts by dependency, its recorded full Check and, in a run /swd:queue started, a sealed plan
     python3 check_run.py <run_dir>             check a finished run (a sealed run is not asked for '## Outcome'; an unsealed one is) and, in a run /swd:queue started, a sealed plan
     python3 check_run.py --finish <run_dir>    check the run was delivered and cleaned up
@@ -79,6 +79,18 @@ START_DETAIL_RE = re.compile(rf" T\d+ (?:{'|'.join(sorted(BUILDERS))}) attempt \
 COMMIT_RE = re.compile(r"^([TW]\d+):")
 LEDGER_HEADER = ["Task", "Role", "Status", "Attempts"]
 LEDGER_LINE_RE = re.compile(r"\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|")
+PART_RE = re.compile(r"Part: (T\d+), (?:(P[1-9][0-9]*)|new: (.*))\s*")  # in a failing review
+REPORT_LINE_LIMIT = 10_000  # a longer line of a failing review is refused unread; the longest so far had 1,885 characters
+# A line that was meant to be one: after marks, tags, digits and one list letter ('a)', 'iv.'), the word and its colon,
+# or, with no colon, a task id and then 'new' or 'P<n>'. '> ' before it makes it a quote.
+# The time must stay linear in the line, so MARKS reads any text one way only: '<->' is '<' and an arrow, never a tag,
+# and a '<' that opens a tag is never a mark. The word may still stand inside a tag, but only the last: '<Part: T1, P1>'.
+MARK = r"(?:[^\w<>]|[\d_])*"
+MARKS = rf"(?:<(?!{MARK}[-=]>)[^<>]*>|<(?={MARK}[-=]>|[^<>]*(?:<|\Z))|[-=]>|[^\w<>]|[\d_])*"
+LIST_LETTER = r"(?:[ivx]{2,4}|[a-z])[.)\]]"
+PART_LIKE_RE = re.compile(rf"{MARKS}(?:{LIST_LETTER}{MARKS}(?:<{MARK})?|<{MARK}(?:{LIST_LETTER}{MARK})?)?"
+                          r"part(?:(?:[^\w:]|_)*:|s?[\W\d_]*T\d+[\W_]*(?:new(?![^\W_])|P\d))", re.I)
+FAILED_PART_RE = re.compile(r"Failed part: (T\d+) (P[1-9][0-9]*), attempt ([0-9]+), reports/(\S+), ([0-9a-f]{12}): (.+)")
 
 
 def git_path(name):
@@ -903,7 +915,151 @@ def place_problems(run_dir):
     return problems
 
 
-def start_reasons(run_dir, task_id):
+def part_name(text):
+    """A reviewer's words for a part, fit for decisions.md, whose lines the seal reads: one short printable line."""
+    return " ".join("".join(c for c in text if c.isprintable() or c.isspace()).split())[:120].rstrip()
+
+
+def report_parts(name, text, ids, known):
+    """([(task, part or None for a new one, its words)], problems) of one review; a passing one fails nothing.
+    What cannot be read for certain is a problem, never passed over: it could hide a failed part."""
+    verdicts = VERDICT_RE.findall(text)
+    count = sum(line.startswith("Verdict:") for line in text.splitlines())  # also behind a hidden break
+    if count != 1 or len(verdicts) != 1:
+        return [], [f"reports/{name}: needs exactly one Verdict line, found {count if count != 1 else 0}"]
+    if verdicts == ["pass"]:
+        return [], []
+    parts, problems = [], []
+    for number, line in enumerate(text.split("\n"), 1):
+        too_long = len(line) > REPORT_LINE_LIMIT
+        # also behind a hidden break
+        meant = 0 if too_long else sum(bool(PART_LIKE_RE.match(piece)) for piece in line.splitlines())
+        if not (meant or too_long):
+            continue
+        match = PART_RE.fullmatch(line) if meant == 1 else None
+        task, part, words = match.groups() if match else (None, None, None)
+        words = part_name(words or "")
+        if task not in ids or not (part or words):
+            problems.append(f"reports/{name} line {number}: expected 'Part: <task id>, new: <what is wrong>' or "
+                            "'Part: <task id>, P<n>' at the left margin, with a task of plan.md; send it back to its reviewer")
+        elif part and (task, part) not in known:
+            problems.append(f"reports/{name}: 'Part: {task}, {part}': {task} has no such part; send it back to its reviewer")
+        else:
+            parts.append((task, part, words))
+    owner = name.split("-")[0]  # a task's review fails that task; a final one any
+    if not problems and not any(owner in ("final", task) for task, _, _ in parts):
+        problems.append(f"reports/{name}: Verdict: fail with no 'Part: {'T<n>' if owner == 'final' else owner}, ...' line; "
+                        "send it back to its reviewer to add one")
+    return parts, problems
+
+
+def collect_parts(run_dir, task_id, ids):
+    """C8: add a 'Failed part:' line to decisions.md for each part the failing reviews of task_id, and of the whole
+    change, name and that is not there yet. Gives why it could not. A report with a problem is not recorded at all: the
+    corrected one is another report, and would be recorded again. A record cut short is completed."""
+    path = run_dir / "decisions.md"
+    *whole, tail = (read(path) or "").split("\n")  # the tail has no line end: it may be a line cut short
+    recorded, problems = [], []
+    for number, line in enumerate(whole, 1):
+        if re.match(r"Failed part\s*:", line):
+            match = FAILED_PART_RE.fullmatch(line)
+            if match:
+                recorded.append(match.groups())
+            else:
+                problems.append(f"decisions.md line {number}: expected 'Failed part: ...' as check_run.py --start writes it")
+    if problems:
+        return problems
+    known = {}  # (task, part) -> its first words
+    for task, part, _, _, _, words in recorded:
+        known.setdefault((task, part), words)
+    numbers = {(task, words): part for (task, part), words in reversed(known.items())}  # of two alike, the earlier
+    last = max((int(part[1:]) for _, part in known), default=0)
+    collected = {(report, digest, task, part) for task, part, _, report, digest, _ in recorded}
+    begun = {key[:2] for key in collected}
+    attempts = collections.Counter(words[0] for event, words in activity(run_dir) if event == "start" and words)
+
+    lines = []
+    for name in (f"{i}-{role}.md" for i in (task_id, "final") for role in ("code-reviewer", "security-reviewer")):
+        review = run_dir / "reports" / name
+        try:
+            stamp, data = review.stat().st_mtime_ns, review.read_bytes()
+            text = data.decode("utf-8")
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError):
+            problems.append(f"reports/{name}: cannot be read")
+            continue
+        digest = hashlib.sha256(f"{stamp}\0".encode() + data).hexdigest()[:12]  # with the time: the same words can fail twice
+        parts, found = report_parts(name, text, ids, known)
+        if found and (name, digest) not in begun:  # one begun had no problem then: a re-plan can have dropped its task
+            problems += found
+            continue
+        for task, part, words in parts:
+            part = part or numbers.get((task, words))  # the same words are the same part
+            if part is None:
+                last += 1
+                part = numbers[task, words] = f"P{last}"
+                known[task, part] = words
+            if (name, digest, task, part) not in collected:
+                collected.add((name, digest, task, part))
+                lines.append(f"Failed part: {task} {part}, attempt {attempts[task]}, reports/{name}, {digest}: {known[task, part]}\n")
+    lines.sort(key=lambda line: not line.startswith(tail))  # the one cut short first: only its rest is written
+    completes = bool(lines) and lines[0].startswith(tail)
+    if re.match(r"Failed part\s*:", tail) and not completes:
+        return problems + [f"decisions.md line {len(whole) + 1}: expected 'Failed part: ...' as check_run.py --start writes it"]
+    if lines:
+        size = path.stat().st_size
+        try:
+            with open(path, "a", encoding="utf-8", newline="\n") as f:
+                f.write("".join(lines)[len(tail):] if completes else "\n" + "".join(lines))
+        except OSError as error:
+            problems.append(f"decisions.md: cannot be written: {error}")
+            with contextlib.suppress(OSError):  # the next call completes what this leaves
+                os.truncate(path, size)
+    return problems
+
+
+def design_reasons(run_dir, task_id, unattended=None):
+    """C8: why no fix of task_id may start: a part that failed review after two attempts needs a design decision. What
+    follows the decision is the playbook's. Attempts count, not reports: two reviewers failing one is one failure."""
+    lines = (read(run_dir / "decisions.md") or "").split("\n")  # as in decision(): no hidden break
+
+    def says(line, key):
+        return line.startswith(key) and line[len(key):].strip().lower() not in PLACEHOLDERS | {""}
+
+    def conductor(at):
+        """The model that wrote line `at`: the queue's own, else the last 'Conductor:' line above it."""
+        if unattended:
+            return unattended if unattended == "Fable 5.2" else "a model other than Fable 5.2"
+        named = [line[len("Conductor:"):].strip() for line in lines[:at] if line.startswith("Conductor: ")]
+        return ([name for name in named if name] or ["an unknown model"])[-1]
+
+    failures = {}  # part -> [(line index, attempt, words)]
+    for i, line in enumerate(lines):
+        match = FAILED_PART_RE.fullmatch(line)
+        if match and match.group(1) == task_id:
+            failures.setdefault(match.group(2), []).append((i, int(match.group(3)), match.group(6)))
+    reasons = []
+    for part, failed in failures.items():
+        label = f"{task_id} {part}"
+        first, words = failed[0][1:]
+        second = next(((i, attempt) for i, attempt, _ in failed if attempt != first), None)
+        if second is None:
+            continue
+        decided = [i for i, line in enumerate(lines) if i > second[0] and says(line, f"Design decision: {label}:")]
+        if not decided:
+            reasons.append(f"{label} ({words}) failed review after attempts {first} and {second[1]}: record "
+                           f"'Design decision: {label}: <the design>' in decisions.md before the next fix")
+            continue
+        judged = next((i for i, line in enumerate(lines) if i > second[0]
+                       and (says(line, "Judge ruling:") or says(line, "Judge unreachable:"))), len(lines))
+        if not any(i > judged or conductor(i) == "Fable 5.2" for i in decided):
+            reasons.append(f"{label}: the conductor is on {conductor(decided[-1])}, so its design decision needs the Fable judge "
+                           "first: a 'Judge ruling: ...' line, or 'Judge unreachable: ...', above it")
+    return reasons
+
+
+def start_reasons(run_dir, task_id, unattended=None):
     """C4: (why task_id may not start now, the 'start' line to write when there is no reason)."""
     tasks = load_plan(run_dir)[0]
     task = next((t for t in tasks if t["id"] == task_id), None)
@@ -1025,6 +1181,9 @@ def start_reasons(run_dir, task_id):
             if ids:
                 reasons.append(f"{label}'s Check waits to run again without the uncommitted changes of {ids}: "
                                "start nothing new until it has")
+    # Before the fix, so before a new review overwrites the report; and whether or not the task may start.
+    reasons += collect_parts(run_dir, task_id, rows)
+    reasons += design_reasons(run_dir, task_id, unattended)
     return reasons, f"{line}, checkpoint {state}"
 
 
@@ -1058,11 +1217,11 @@ def start_lock(run_dir):
             os.close(fd)
 
 
-def start_main(run_dir, task_id):
+def start_main(run_dir, task_id, unattended=None):
     """--start: when nothing stands in the way, write the task's 'start' line, which takes its place at once.
     Everything it decides on is read under the lock, or two calls could both say yes."""
     with start_lock(run_dir) as refused:
-        reasons, line = ([refused], None) if refused else start_reasons(run_dir, task_id)
+        reasons, line = ([refused], None) if refused else start_reasons(run_dir, task_id, unattended)
         if not reasons:
             path = run_dir / "activity.md"
             before = read(path) or ""
@@ -1517,7 +1676,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--plan", action="store_true", help="check spec.md, plan.md and the Conductor line only")
     parser.add_argument("--seal", action="store_true", help="check the plan, the Plan judged line, staffing.md and, off Fable 5.2, the Fable judge's line and, in a run /swd:queue started, the judge's own verdict that the plan holds, then record the checksums of the plan and staffing.md")
-    parser.add_argument("--start", metavar="ID", help="say whether a task may start now and, if it may, write its 'start' line to activity.md")
+    parser.add_argument("--start", metavar="ID", help="say whether a task may start now and, if it may, write its 'start' line to activity.md; first record failed parts in decisions.md")
     parser.add_argument("--task", metavar="ID", help="check a returned task's changes before review and, in a run that starts by dependency, its recorded full Check")
     parser.add_argument("--finish", action="store_true", help="check the run was delivered and cleaned up")
     parser.add_argument("--slice", metavar="WHO", help="print one role's part of plan.md: builder:T<n>, review:T<n>, review:final or qa")
@@ -1528,7 +1687,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.start is not None and (args.plan or args.seal or args.task is not None or args.finish or args.slice is not None
                                    or args.cap or args.codegraph or args.standards is not None):
-        parser.error("--start takes no other mode")  # first: it is the one mode here that writes to activity.md
+        parser.error("--start takes no other mode")  # first: it writes to the run folder
     if args.standards is not None:
         if args.plan or args.seal or args.task is not None or args.finish or args.slice is not None or args.cap or args.codegraph:
             print("--standards takes no other mode", file=sys.stderr)  # not parser.error: one line, not two
@@ -1557,12 +1716,12 @@ def main(argv=None):
     if run_dir is None or not run_dir.is_dir():
         print("no run folder found under .swd/runs/")
         return 1
-    if args.start is not None:
-        return start_main(run_dir, args.start)  # it finds the worktree itself, under its lock and with no fallback
-    repo_dir = work_dir(run_dir, project_dir)  # git checks look at the run's worktree, not the user's copy
     # /swd:queue sets this to the model it started the run on; nothing in the run folder can change it.
     queue = os.environ.get("SWD_UNATTENDED", "")
     unattended = None if not queue else "Fable 5.2" if queue == "fable" else "opus"   # any other value fails closed
+    if args.start is not None:
+        return start_main(run_dir, args.start, unattended)  # it finds the worktree itself, under its lock and with no fallback
+    repo_dir = work_dir(run_dir, project_dir)  # git checks look at the run's worktree, not the user's copy
     unsealed = []
     if unattended and not SEAL_RE.search(read(run_dir / "decisions.md") or ""):
         unsealed = ["decisions.md: this run was started by /swd:queue and has no 'Plan checksum:' line: its plan was "

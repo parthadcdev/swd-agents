@@ -54,6 +54,13 @@ else:
     fcntl.flock = fail
 sys.exit(check_run.main(["--start", "T1", sys.argv[2]]))
 """
+# --start on a disk that is full once a file has argv[3] bytes.
+FULL_DISK = """import resource, sys
+sys.path.insert(0, sys.argv[1])
+import check_run
+resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[3]), resource.RLIM_INFINITY))
+sys.exit(check_run.main(["--start", "T1", sys.argv[2]]))
+"""
 
 
 class StartCase(unittest.TestCase):
@@ -123,34 +130,42 @@ class StartCase(unittest.TestCase):
         lines.append(f"Other edits: {other}\n---\noutput\n")
         (folder / f"{label}-{number:03d}.txt").write_text("\n".join(lines), encoding="utf-8")
 
-    def env(self, cap="none"):
-        return {**{k: v for k, v in os.environ.items() if k != "SWD_UNATTENDED"}, "SWD_PARALLEL": cap}
+    def env(self, cap="none", queue=None):
+        env = {**{k: v for k, v in os.environ.items() if k != "SWD_UNATTENDED"}, "SWD_PARALLEL": cap}
+        return env if queue is None else {**env, "SWD_UNATTENDED": queue}
 
-    def cli(self, *args, cap="none"):
+    def cli(self, *args, cap="none", queue=None):
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8",
-                              env=self.env(cap))
+                              env=self.env(cap, queue), timeout=30)   # no report may make it hang
 
     def files(self):
         """Every file of the run folder but the lock, with its bytes."""
         return {p: p.read_bytes() for p in self.run_dir.rglob("*") if p.is_file() and p.name != "start.lock"}
 
-    def start(self, task, cap="none"):
-        """(exit code, printed lines) of --start. A refusal must leave the run folder as it was."""
+    def start(self, task, cap="none", queue=None, added=()):
+        """(exit code, printed lines) of --start. decisions.md must gain the added lines and no other, '#' standing for
+        the digest of a report; a refusal must leave every other file of the run folder as it was."""
         before = self.files()
-        result = self.cli("--start", task, str(self.run_dir), cap=cap)
+        result = self.cli("--start", task, str(self.run_dir), cap=cap, queue=queue)
         self.assertEqual(result.stderr, "")
+        after = self.files()
+        decisions = self.run_dir / "decisions.md"
+        old, new = before.pop(decisions), after.pop(decisions)
+        self.assertTrue(new.startswith(old), result.stdout)
+        gained = re.sub(r"(?m)^(Failed part: .*?, )[0-9a-f]{12}: ", r"\1#: ", new[len(old):].decode("utf-8"))
+        self.assertEqual(gained, "".join(line + "\n" for line in added), result.stdout)
         if result.returncode:
-            self.assertEqual(self.files(), before, result.stdout)
+            self.assertEqual(after, before, result.stdout)
         return result.returncode, result.stdout.splitlines()
 
-    def assertStarts(self, task, state="not due", attempt=1, cap="none"):
-        self.assertEqual(self.start(task, cap), (0, [f"{task} may start"]))
+    def assertStarts(self, task, state="not due", attempt=1, **how):
+        self.assertEqual(self.start(task, **how), (0, [f"{task} may start"]))
         line = self.read("activity.md").split("\n")[-2]
         end = f", checkpoint {state}" if state else ""
         self.assertRegex(line, rf"^- \d\d:\d\d:\d\d start {task} backend-engineer attempt {attempt}{re.escape(end)}$")
 
-    def assertRefused(self, task, *reasons, cap="none"):
-        self.assertEqual(self.start(task, cap), (1, list(reasons)))
+    def assertRefused(self, task, *reasons, **how):
+        self.assertEqual(self.start(task, **how), (1, list(reasons)))
 
 
 class DependencyTest(StartCase):
@@ -388,6 +403,387 @@ class WaitingCheckTest(StartCase):
         self.waiting((1, self.BESIDE))
         self.row("T2", "todo", 1)
         self.assertStarts("T2")
+
+
+class PartTest(StartCase):
+    """What reviewers failed is kept in decisions.md, and a part that fails twice needs a design decision."""
+    NAME = "save and upload can overlap"
+    TWICE = ("T1 P1 (save and upload can overlap) failed review after attempts {} and {}: record "
+             "'Design decision: T1 P1: <the design>' in decisions.md before the next fix")
+    JUDGE = ("T1 P1: the conductor is on {}, so its design decision needs the Fable judge first: a 'Judge ruling: ...' "
+             "line, or 'Judge unreachable: ...', above it")
+    NO_PART = ("reports/{}.md: Verdict: fail with no 'Part: {}, ...' line; send it back to its reviewer to add one")
+    BAD_PART = ("reports/{}.md line {}: expected 'Part: <task id>, new: <what is wrong>' or 'Part: <task id>, P<n>' at the "
+                "left margin, with a task of plan.md; send it back to its reviewer")
+    NO_SUCH = "reports/{}.md: 'Part: {}, {}': {} has no such part; send it back to its reviewer"
+    VERDICTS = "reports/{}.md: needs exactly one Verdict line, found {}"
+    DECIDED = "Design decision: T1 P1: one queue owns both writes"
+    clock = 10 ** 18
+
+    def make(self, *args, conductor="Fable 5.2", **kwargs):
+        super().make(*args, **kwargs)
+        self.write("decisions.md", f"Conductor: {conductor}\n" + self.read("decisions.md"))
+
+    def report(self, name, *lines, verdict="Verdict: fail"):
+        """A checker report, written later than every one before it."""
+        folder = self.run_dir / "reports"
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{name}.md"
+        path.write_bytes("\n".join([verdict, "", "## Findings", "- high, a.py:1: it is wrong. Change it.", *lines, ""])
+                         .encode("utf-8"))
+        PartTest.clock += 1000   # one Windows file time tick is 100
+        os.utime(path, ns=(self.clock, self.clock))
+
+    def decide(self, *lines):
+        with open(self.run_dir / "decisions.md", "a", encoding="utf-8", newline="\n") as f:
+            f.write("".join(line + "\n" for line in lines))
+
+    def failed(self, attempt, part="P1", name=NAME, task="T1", report="T1-code-reviewer"):
+        return f"Failed part: {task} {part}, attempt {attempt}, reports/{report}.md, #: {name}"
+
+    def attempt(self, number, task="T1", **how):
+        """The task's builder is sent out and comes back."""
+        self.assertStarts(task, attempt=number, **how)
+        self.log(f"return {task}")
+
+    def failed_twice(self, **how):
+        self.make(**how)
+        self.attempt(1)
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}")
+        self.attempt(2, added=[self.failed(1)])
+        self.report("T1-code-reviewer", "Part: T1, P1")
+
+    def test_one_failure_is_recorded_once_and_holds_nothing(self):
+        self.make()
+        self.attempt(1)
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}")
+        self.log("dispatch T2 judge")
+        self.assertRefused("T1", "the cap is 1 and 1 agents are working: T2 judge", cap="1", added=[self.failed(1)])
+        self.log("return T2 judge")
+        for number in (2, 3):   # the same report, still on disk, is never a second failure
+            self.attempt(number)
+
+    def test_a_second_failure_needs_a_design_decision(self):
+        self.failed_twice()
+        self.decide(self.DECIDED)   # too early: it stands above the second failure
+        self.assertRefused("T1", self.TWICE.format(1, 2), added=[self.failed(2)])
+        self.assertStarts("T2")   # another task is not held by it
+        for line in ("Design decision: T1 P1:", "Design decision: T1 P1: TBD", "Design decision: T1 P2: x", "Design decision: T2 P1: x",
+                     "Design decision: T1 P11: x", "    " + self.DECIDED, "- " + self.DECIDED, "note\u2028" + self.DECIDED):
+            with self.subTest(line):
+                self.decide(line)
+                self.assertRefused("T1", self.TWICE.format(1, 2))
+        self.decide(self.DECIDED)
+        self.attempt(3)
+
+    def test_a_part_that_fails_passes_and_fails_again(self):
+        self.failed_twice()
+        self.report("T1-code-reviewer", verdict="Verdict: pass")
+        self.attempt(3)
+        self.report("T1-security-reviewer", "Part: T1, P1")
+        self.assertRefused("T1", self.TWICE.format(1, 3), added=[self.failed(3, report="T1-security-reviewer")])
+
+    def test_two_reviewers_in_one_round_are_one_failure(self):
+        self.make()
+        self.attempt(1)
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}", "Part: T1, new: no test")
+        self.report("T1-security-reviewer", "Part: T1, P1")
+        self.attempt(2, added=[self.failed(1), self.failed(1, "P2", "no test"), self.failed(1, report="T1-security-reviewer")])
+
+    def test_a_late_report_of_the_same_round_is_not_a_failure_after_the_decision(self):
+        self.failed_twice()
+        self.assertRefused("T1", self.TWICE.format(1, 2), added=[self.failed(2)])
+        self.decide(self.DECIDED)
+        self.report("T1-security-reviewer", "Part: T1, P1")
+        self.attempt(3, added=[self.failed(2, report="T1-security-reviewer")])
+
+    def test_a_report_written_again_is_collected_again(self):
+        self.failed_twice()
+        self.assertRefused("T1", self.TWICE.format(1, 2), added=[self.failed(2)])
+        self.decide(self.DECIDED)
+        self.attempt(3)
+        self.report("T1-code-reviewer", "Part: T1, P1")   # word for word the report of the round before
+        self.attempt(4, added=[self.failed(3)])
+
+    def test_the_same_words_are_the_same_part(self):
+        self.make()
+        self.attempt(1)
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}", f"Part: T1, new: {self.NAME}")
+        self.attempt(2, added=[self.failed(1)])
+        self.report("T1-code-reviewer", f"Part: T1, new:   {self.NAME} ")
+        self.assertRefused("T1", self.TWICE.format(1, 2), added=[self.failed(2)])
+
+    def test_a_part_with_its_decision_is_recorded_and_not_held(self):
+        self.failed_twice()
+        self.assertRefused("T1", self.TWICE.format(1, 2), added=[self.failed(2)])
+        self.decide(self.DECIDED)
+        self.attempt(3)
+        for number in (4, 5):   # what follows the decision is the playbook's rule
+            self.report("T1-code-reviewer", "Part: T1, P1")
+            self.attempt(number, added=[self.failed(number - 1)])
+        self.report("T1-code-reviewer", "Part: T1, new: no test")
+        self.attempt(6, added=[self.failed(5, "P2", "no test")])
+        self.report("T1-code-reviewer", "Part: T1, P2")   # each part needs its own
+        self.assertRefused("T1", self.TWICE.format(5, 6).replace("P1", "P2").replace(self.NAME, "no test"),
+                           added=[self.failed(6, "P2", "no test")])
+
+    def test_off_fable_the_judge_comes_before_the_decision(self):
+        ruling, unreachable = "Judge ruling: one queue (reports/judge-2.md)", "Judge unreachable: quota"
+        for model, queue, lines, shown in (
+                ("Opus 5.6", None, [self.DECIDED], "Opus 5.6"),
+                ("Opus 5.6", None, [self.DECIDED, ruling], "Opus 5.6"),   # after it is too late
+                ("Opus 5.6", None, ["Judge ruling:", "Judge unreachable: none", self.DECIDED], "Opus 5.6"),
+                ("Opus 5.6", None, [ruling, self.DECIDED], None),
+                ("Opus 5.6", None, [unreachable, self.DECIDED], None),
+                # any decision below the second failure counts, not only the first or the last
+                ("Opus 5.6", None, [self.DECIDED, ruling, self.DECIDED], None),
+                ("Opus 5.6", None, [self.DECIDED, "Conductor: Fable 5.2", self.DECIDED], None),
+                ("Fable 5.2", None, [self.DECIDED, "Conductor: Opus 5.6", self.DECIDED], None),
+                ("Opus 5.6", None, [self.DECIDED, self.DECIDED], "Opus 5.6"),
+                ("Fable 5.2", None, [self.DECIDED], None),
+                # the model that decided counts, whichever one the run goes on with
+                ("Fable 5.2", None, [self.DECIDED, "Conductor: Opus 5.6"], None),
+                ("Fable 5.2", None, ["Conductor: Opus 5.6", self.DECIDED], "Opus 5.6"),
+                # a queue run's own model counts first
+                ("Fable 5.2", "opus", [self.DECIDED], "a model other than Fable 5.2"),
+                ("Fable 5.2", "opus", [unreachable, self.DECIDED], None),
+                ("Opus 5.6", "fable", [self.DECIDED], None)):
+            with self.subTest(model=model, queue=queue, lines=lines):
+                self.failed_twice(conductor=model)
+                self.decide("Judge ruling: an older one")   # above the second failure: about something else
+                self.assertRefused("T1", self.TWICE.format(1, 2), added=[self.failed(2)], queue=queue)
+                self.decide(*lines)
+                if shown:
+                    self.assertRefused("T1", self.JUDGE.format(shown), queue=queue)
+                else:
+                    self.assertStarts("T1", attempt=3, queue=queue)
+
+    def test_a_final_report_fails_several_tasks(self):
+        self.make()
+        self.attempt(1)
+        self.attempt(1, "T2")
+        self.attempt(2, "T2")
+        self.report("final-code-reviewer", "Part: T2, new: no limit", f"Part: T1, new: {self.NAME}")
+        self.report("final-security-reviewer", "Part: T1, new: token in the log")
+        final = "final-code-reviewer"
+        self.attempt(2, added=[self.failed(2, "P1", "no limit", "T2", final), self.failed(1, "P2", report=final),
+                               self.failed(1, "P3", "token in the log", report="final-security-reviewer")])
+        self.report("T2-code-reviewer", "Part: T2, P1")
+        self.attempt(3)   # T2's own report is collected when T2 is asked for
+        self.attempt(3, "T2", added=[self.failed(2, "P1", "no limit", "T2", "T2-code-reviewer")])
+
+    def test_a_failing_report_without_its_part_line(self):
+        self.make()
+        self.report("T1-code-reviewer")
+        self.report("final-security-reviewer")
+        self.assertRefused("T1", self.NO_PART.format("T1-code-reviewer", "T1"),
+                           self.NO_PART.format("final-security-reviewer", "T<n>"))
+        self.report("final-security-reviewer", "Part: T3, new: x")
+        self.report("T1-code-reviewer", "Part: T2, new: y")   # T1 is what this report fails
+        self.assertRefused("T1", self.NO_PART.format("T1-code-reviewer", "T1"),
+                           added=[self.failed(0, "P1", "x", "T3", "final-security-reviewer")])
+
+    def test_a_part_the_task_does_not_have(self):
+        self.make()
+        self.attempt(1, "T2")
+        self.report("T2-code-reviewer", "Part: T2, new: x")
+        self.attempt(2, "T2", added=[self.failed(1, "P1", "x", "T2", "T2-code-reviewer")])
+        self.attempt(1)
+        for part in ("P1", "P2", "P9"):   # P1 is T2's
+            with self.subTest(part):
+                self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}", f"Part: T1, {part}")
+                self.assertRefused("T1", self.NO_SUCH.format("T1-code-reviewer", "T1", part, "T1"))
+        # nothing was kept of the refused reports, so the part is not recorded twice
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}")
+        self.attempt(2, added=[self.failed(1, "P2")])
+
+    def test_a_part_line_that_is_not_as_it_must_be(self):
+        self.make()
+        for line in ("Part: T1, P1 (still there)", "Part: T1 P1", "Part: T1, p1", "Part: T1, P0", "Part: T1", "Part:", "Part: new: x",
+                     "Part: T1, new x", "Part: T1, new:", "Part: T1, new: \u200b\t", "Part: T9, new: x", "Part: T9, P1",
+                     "Part: t1, new: x", "Part: T1 , new: x", "Part:T1, new: x", "part: T1, new: x", "Part : T1, new: x",
+                     "  Part: T1, new: x", "    Part: T1, new: x", "\tPart: T1, new: x", "\ufeffPart: T1, new: x", "- Part: T1, new: x",
+                     "**Part:** T1, new: x", "**Part**: T1, new: x", "_Part:_ T1, new: x", "`Part: T1, new: x`",
+                     "it is wrong\u2028Part: T1, new: x", "it is wrong\rPart: T1, new: x", "Part: T1, new: x\x0bPart: T1, P1",
+                     "1. Part: T1, P1", "2) Part: T1, P1", "- 1. Part: T1, P1", "**1.** Part: T1, P1", "(1) Part: T1, P1",
+                     "### 1. Part: T1, P1", "1.2.3 Part: T1, P1", "a) Part: T1, P1", "- [x] Part: T1, P1", "iv. Part: T1, P1",
+                     "<b>Part:</b> T1, P1", "-> Part: T1, P1", "1. Part T1, P1",
+                     "Part T1, new: x", "Part T1, P1", "Part - T1, new: x", "Parts: T1, new: x", "Part\uff1a T1, new: x",
+                     "Part; T1; P1", "Parts T1 P1", "Part 1 - T1, P1", "**Part** T1, *new*: x", "part t1 p1", "Part T1 new x",
+                     "<Part: T1, P1>", "<1> Part: T1, P1", "<> Part: T1, P1", "<-> Part: T1, P1", "<=> 1. Part T1, P1",
+                     "<!-- --> Part: T1, P1", "<!-- note --> Part: T1, P1", "<b><Part: T1, P1>", "<a.-> Part: T1, P1",
+                     "a. <Part: T1, P1>", "<a. Part: T1, P1>", "</part> Part: T1, P1", "<->" * 40 + " Part: T1, P1"):
+            with self.subTest(line):
+                self.report("T1-code-reviewer", "Part: T1, new: a good one", line)
+                self.assertRefused("T1", self.BAD_PART.format("T1-code-reviewer", 6))
+
+    def test_text_that_only_mentions_a_part(self):
+        self.make()
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}  \r", "> Part: T1, P7", "The line `Part: T1, P7` is wrong.",
+                    "Parts: two", "Part 2: more", "Counterpart: T1, P7", "Failed part: T1 P7, attempt 1",
+                    "> 1. Part: T1, P7", "> Part T1, P7", "1. > Part: T1, P7", "e.g. `Part: T1, P7`", "Part of T1 is new",
+                    "Partly T1, P7", "Part T1 is done", "Part T1, newer than P7", "1. The part: T1, P7",
+                    "Part for T1, P7", "Finding 1: Part: T1, P7", "<b>> Part: T1, P7")
+        self.assertStarts("T1", added=[self.failed(0)])
+
+    def test_no_line_of_a_report_makes_it_hang(self):
+        """cli() gives each call a time limit. A pattern that can read these two ways takes for ever."""
+        for name, text in (("<->", "<->" * 40 + "x"), ("<=>", "<=>" * 40 + "x"), ("comments", "<!-- -->" * 40 + "x"),
+                           ("spaced", "< 1 ->" * 40 + "x"), ("many lines", "\n".join(["<a.->" * 1999 + "x"] * 200))):
+            with self.subTest(name):
+                self.make()
+                self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}", text)
+                self.assertStarts("T1", added=[self.failed(0)])
+
+    def test_a_very_long_line_refuses_unread(self):
+        self.make()
+        for line in ("<a.->" * 400_000, "x" * 10_001, "Part: T1, new: " + "x" * 10_000):
+            with self.subTest(line[:20]):
+                self.report("T1-code-reviewer", "Part: T1, new: a good one", line)
+                self.assertRefused("T1", self.BAD_PART.format("T1-code-reviewer", 6))
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}", "x" * 10_000)
+        self.assertStarts("T1", added=[self.failed(0)])
+
+    def test_a_name_cannot_forge_a_line_or_hide_one(self):
+        checksum = "Plan checksum: " + "0" * 64
+        for raw, kept in ((f"a\u2028{checksum}", f"a {checksum}"), (f"a\r{checksum}", f"a {checksum}"),
+                          (f"a\x0b{self.DECIDED}\x85b", f"a {self.DECIDED} b"), ("a \t\u00a0 b", "a b"),
+                          ("a\x00b\x1b[2J\u200b\u202ec", "ab[2Jc"), ("x" * 119 + " yz", "x" * 119), ("caf\u00e9 \u00b7 " * 40, None)):
+            with self.subTest(raw):
+                self.make()
+                self.report("T1-code-reviewer", f"Part: T1, new: {raw}")
+                kept = kept or ("caf\u00e9 \u00b7 " * 40)[:120].strip()
+                self.assertStarts("T1", added=[self.failed(0, name=kept)])
+                self.assertEqual(check_run.check_seal(self.run_dir), [])
+                self.assertEqual(check_run.place_problems(self.run_dir), [])
+
+    def test_a_report_that_cannot_be_read_for_certain(self):
+        path = "T1-code-reviewer"
+        part = "Part: T1, new: x"
+        self.make()
+        for verdict, found in (("", 0), ("Verdict: FAIL", 0), ("Verdict: fail.", 0), ("**Verdict: fail**", 0),
+                               ("Verdict: pass\nVerdict: fail", 2), ("Verdict: fail\nVerdict: fail", 2),
+                               ("Verdict: pass\nVerdict: fail.", 2),
+                               # behind a line break that only some readers see
+                               ("Verdict: pass\nx\u2028Verdict: fail", 2), ("Verdict: pass\nx\rVerdict: fail", 2),
+                               ("Verdict: pass\x0bVerdict: fail", 2), ("x\x85Verdict: fail", 0)):
+            with self.subTest(verdict):
+                self.report(path, part, verdict=verdict)
+                self.assertRefused("T1", self.VERDICTS.format(path, found))
+        (self.run_dir / "reports" / f"{path}.md").write_bytes(b"Verdict: fail\nPart: T1, new: caf\xe9\n")
+        self.assertRefused("T1", f"reports/{path}.md: cannot be read")
+        self.report(path, part, "Part: T1, P9", "- Part: x", verdict="Verdict: pass")   # a pass fails nothing
+        self.assertStarts("T1")
+
+    def test_a_record_that_was_changed_by_hand(self):
+        good = "Failed part: T1 P1, attempt 1, reports/T1-code-reviewer.md, 1a2b3c4d5e6f: x"
+        for line in (good.replace(", attempt 1", ""), good.replace("T1 P1", "T1, P1"), good.replace("1a2b", "1A2B"), good[:-1],
+                     "Failed part:", good.replace("part:", "part :")):
+            with self.subTest(line):
+                self.make()
+                self.decide(line)
+                number = self.read("decisions.md").count("\n")
+                self.report("T1-code-reviewer", "Part: T1, new: y")
+                self.assertRefused("T1", f"decisions.md line {number}: expected 'Failed part: ...' as check_run.py --start "
+                                         "writes it")
+        self.make()
+        self.decide("    " + good[:-1], "- Failed part: a note")   # quoted text and prose
+        self.assertStarts("T1")
+
+    def test_a_refusal_before_the_last_stage_records_nothing(self):
+        self.make()
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}")
+        self.log("dispatch")   # the attempt is counted from a log that cannot be trusted
+        self.assertRefused("T1", "activity.md line 1: expected '- HH:MM:SS <event> <detail>'")
+
+    def test_the_line_is_added_on_its_own(self):
+        self.make()
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}")
+        path = self.run_dir / "decisions.md"
+        path.write_bytes(path.read_bytes() + b"- a note")   # no newline at the end
+        self.assertEqual(self.cli("--start", "T1", str(self.run_dir)).stdout, "T1 may start\n")
+        self.assertRegex(path.read_bytes().decode("utf-8"),
+                         r"\n- a note\nFailed part: T1 P1, attempt 0, reports/T1-code-reviewer\.md, [0-9a-f]{12}: save[^\r\n]*\n\Z")
+
+    def test_a_record_that_cannot_be_written_refuses(self):
+        self.make()
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}")
+        path = self.run_dir / "decisions.md"
+        path.chmod(0o444)
+        self.addCleanup(path.chmod, 0o644)
+        if os.access(path, os.W_OK):
+            self.skipTest("this user may write to a read-only file")
+        code, lines = self.start("T1")
+        self.assertEqual((code, len(lines)), (1, 1), lines)
+        self.assertRegex(lines[0], r"^decisions\.md: cannot be written: .")
+
+    def test_a_record_cut_short_by_a_full_disk_is_taken_back(self):
+        try:
+            import resource  # noqa: F401
+        except ImportError:
+            self.skipTest("no file size limit here")
+        self.failed_twice()
+        self.report("T1-code-reviewer", "Part: T1, new: no test", "Part: T1, P1")
+        path = self.run_dir / "decisions.md"
+        before = path.read_bytes()
+        for room in (0, 60, 150):   # nothing fits, part of the first line, the first line and part of the second
+            with self.subTest(room):
+                result = subprocess.run([sys.executable, "-c", FULL_DISK, str(SCRIPT.parent), str(self.run_dir),
+                                         str(len(before) + room)], capture_output=True, text=True, encoding="utf-8", env=self.env())
+                self.assertEqual((result.returncode, result.stderr), (1, ""))
+                self.assertRegex(result.stdout, r"\Adecisions\.md: cannot be written: [^\n]+\n\Z")
+                self.assertEqual(path.read_bytes(), before)
+        self.assertRefused("T1", self.TWICE.format(1, 2), added=[self.failed(2, "P2", "no test"), self.failed(2)])
+
+    def test_a_record_cut_short_anywhere_is_completed(self):
+        self.failed_twice()
+        self.report("T1-code-reviewer", "Part: T1, new: no test", "Part: T1, P1")
+        self.report("T1-security-reviewer", "Part: T1, new: token in the log")
+        path = self.run_dir / "decisions.md"
+        for end in (b"", b"- a note"):   # the file before, with and without its last line's end
+            before = path.read_bytes() + end
+            path.write_bytes(before)
+            self.cli("--start", "T1", str(self.run_dir))
+            whole = path.read_bytes()
+            self.assertEqual(whole.count(b"\nFailed part: "), 4)
+            for cut in range(len(before), len(whole)):
+                path.write_bytes(whole[:cut])   # what a killed process leaves
+                self.assertEqual(check_run.collect_parts(self.run_dir, "T1", self.tasks), [], whole[:cut])
+                self.assertEqual(path.read_bytes(), whole)
+            path.write_bytes(before[:len(before) - len(end)])
+
+    def test_a_cut_line_whose_report_is_gone_refuses(self):
+        self.failed_twice()
+        self.cli("--start", "T1", str(self.run_dir))
+        path = self.run_dir / "decisions.md"
+        path.write_bytes(path.read_bytes()[:-5])
+        self.report("T1-code-reviewer", "Part: T1, new: no test")
+        number = self.read("decisions.md").count("\n") + 1
+        self.assertRefused("T1", f"decisions.md line {number}: expected 'Failed part: ...' as check_run.py --start writes it",
+                           self.TWICE.format(1, 2))   # what is left of the line still holds the task
+
+    def test_a_recorded_report_may_name_a_task_the_plan_has_dropped(self):
+        self.make()
+        self.report("final-code-reviewer", "Part: T3, new: no limit", f"Part: T1, new: {self.NAME}")
+        final = "final-code-reviewer"
+        self.attempt(1, added=[self.failed(0, "P1", "no limit", "T3", final), self.failed(0, "P2", report=final)])
+        plan = self.read("plan.md")
+        self.write("plan.md", plan[:plan.index("### T3")])
+        self.write("ledger.md", re.sub(r"(?m)^\| T3 .*\n", "", self.read("ledger.md")))
+        check_run.seal_plan(self.run_dir)
+        self.attempt(2)
+
+    def test_an_older_run_knows_no_failed_parts(self):
+        self.make(marked=False)
+        self.report("T1-code-reviewer", f"Part: T1, new: {self.NAME}")
+        self.report("final-code-reviewer", verdict="")
+        finished = self.cli(str(self.run_dir)).stdout
+        record = "Failed part: T1 P1, attempt {}, reports/T1-code-reviewer.md, 1a2b3c4d5e6f: x"
+        self.decide("Failed part: a note", record.format(1), record.format(2))   # a marked run would refuse on each
+        self.assertEqual(self.cli(str(self.run_dir)).stdout, finished)
+        for number in (1, 2):   # a first build and a fix
+            self.assertStarts("T1", None, attempt=number)
+            self.log("return T1")
 
 
 class OlderRunTest(StartCase):
