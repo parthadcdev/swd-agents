@@ -44,21 +44,25 @@ Tests
   on chosen tests. Paths are checked and quoted. Evidence records say
   `full`, `focused` or `suite` and which files they ran on.
 - `--task` now reports, on lines that start `evidence:`, a missing or failed
-  full Check, files changed since it ran, and a failure followed by a pass on
-  the same files with no cause on record. `Rerun allowed:` records your word
-  that something like an outage caused it; a queue run ignores the line.
+  full Check, a last full Check whose recorded command is not the plan's
+  `- Check:` (an amendment changed it, say), files changed since it ran, and a
+  failure followed by a pass on the same files with no cause on record.
+  `Rerun allowed:` records your word that something like an outage caused it;
+  a queue run ignores the line.
 - A plan may give a timeout rule of six lines. When every failure is a
   timeout, the script reruns those suites alone and the result passes only if
-  all pass. It reruns nothing after a first exit code outside 1 to 123. With
-  the rule, a focused template is held to a list of characters and
-  `Timed out:` may not match the empty string.
+  all pass. The evidence record holds the end of each rerun's output under a
+  line `--- alone: <suite>`. It reruns nothing after a first exit code outside
+  1 to 123. With the rule, a focused template is held to a list of characters
+  and `Timed out:` may not match the empty string.
 - In a run that starts by dependency, production mode runs the suite between
   tasks as `swd-test.py <run> checkpoint`. In every mode of such a run,
   `checkpoint` and `final` are refused while anything is being edited, and any
   test run is refused when the plan is not the sealed one. A Check that failed
   beside another task's uncommitted changes is run again once they are gone.
-- A code reviewer does not repeat a full Check recorded for unchanged files,
-  in the review of one task, unless it says why.
+- A code reviewer does not repeat a passing full Check whose record names the
+  plan's `- Check:` and unchanged files, in the review of one task, unless it
+  says why.
 
 Design check
 
@@ -77,6 +81,11 @@ Design check
 
 Also
 
+- The principal runs `--task` again right before every commit and commits only
+  when it prints nothing and, after a fix committed during final verification,
+  runs the whole suite again (`final`) before the final checks go on. No
+  script checks that either was done; QA fails a `final` record of another
+  commit than the one it verifies.
 - Resume works out, for each reviewer, what review a task still owes.
 - The dashboard of a run that starts by dependency says what a wave means.
 - A run sealed before 0.23.0 keeps its wave rules and still resumes:
