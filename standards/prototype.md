@@ -22,20 +22,34 @@ Every builder task follows this order.
    plan with:` line prints (your task, the design and the contracts), and
    the reports your brief names.
 2. Write a test for the behaviour the task requires.
-3. Run it and watch it fail. Copy the command and its output into
+3. Run it, focused, and watch it fail. Copy the command and its output into
    `## Test first (failing)` in your report.
 4. Write the simplest code that makes it pass.
-5. Run it and watch it pass. Copy the command and its output into
+5. Run it, focused, and watch it pass. Copy the command and its output into
    `## Test after (passing)`.
-6. Run the task's `Check` command from `plan.md` and confirm it passes.
+6. Run the task's full `Check` from `plan.md` and confirm it passes.
 7. Write your report. Keep it short.
 
-Run the check with the command on your brief's `Run tests with:` line, not
-by hand. It runs your task's check in the worktree and records the real
-output and result in the run folder, in the order they happened. That
-record, a failing run followed by a passing one, is what proves the test
-came first; a run you make by hand proves nothing to the reviewer. Copy
-what it prints into your report.
+Run every test with a command from your brief, not by hand. For steps 3 and 5
+use the command on its `Run focused tests with:` line, given only the tests for
+what you are changing. Before you return, run the task's full Check once with
+the command on its `Run tests with:` line, and again after any later edit. With
+no `Run focused tests with:` line, or a path it refuses, use the full Check in
+steps 3 and 5 too. Each command runs in the worktree and records the real
+output and result in the run folder, in the order they happened. In a run that
+starts by dependency the record's `Kind:` line says whether the run was
+focused or the full Check; a focused run never stands for the Check. That
+record, a failing run followed by a passing full Check, is what proves the
+test came first; a run you make by hand proves nothing to the reviewer. Copy
+what the commands print into your report.
+
+**A full Check that fails beside other edits.** This is about step 6. When the
+record's `Other edits:` line is not `{}`, other tasks had uncommitted changes
+while it ran. Look for a cause in your own files first: fix one you find and
+run the Check again. If you find none, say what you saw under `## Concerns` and
+return: do not run it again to get a pass. The principal runs the full Check
+again, with no fix, once those changes are committed. A second failure without
+them is a real failure and goes to the Fix loop.
 
 Change only the files your task owns. If you need a change in a file you do
 not own, or the plan is missing something or is wrong, stop and say exactly
@@ -58,8 +72,8 @@ root cause.
 
 - Tests cover the acceptance criteria and the core path. Skip edge cases
   the requirement does not mention.
-- During a wave, run only your own tests. The full suite runs once, at the
-  end of the run.
+- Run only your own task's tests and Check; other builders may be editing the
+  same working copy. The full suite runs once, at the end of the run.
 
 ## Review
 
@@ -86,6 +100,6 @@ A short README: what it is and how to run it.
 
 ## Commits
 
-One commit per wave, subject `W<n>: <summary>`, made by the principal after
-every task in the wave has returned with its own tests passing. Builders and
-checkers do not commit.
+One commit per task, subject `T<n>: <title>`, made by the principal as soon as
+the task's Check passes `check_run.py --task`. A task that changed nothing is
+committed with `--allow-empty`. Builders and checkers do not commit.

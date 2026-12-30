@@ -96,6 +96,22 @@ against them, in `git diff <commit>` when your brief has
 and `Diff since:` together, that diff is what you review, not
 `git diff <base>...HEAD`.
 
+**The same part.** A part is one underlying cause. Before you write a
+failing report, read the `Failed part: T<n>` lines of the task in
+`decisions.md`. Take each finding that fails the review and ask, for each
+earlier part, lowest number first:
+
+1. Is it the same wrong behaviour, still there or back?
+2. Would one change at that part's cause have prevented both?
+3. Is the defect in code that a fix for that part added or changed?
+
+The first yes makes it that part: write `Part: T<n>, P<k>`. Three noes make
+it a new one: write `Part: T<n>, new: <what is wrong, in a few words>`. In
+doubt, it is the earlier part. Which reviewer found it counts for nothing.
+Each finding that fails the review has its `Part:` line under it, at the
+left margin; in a report on the whole change, the line names the task whose
+files the finding is in.
+
 ## Report
 
 Write your report in the run folder in the checker format from

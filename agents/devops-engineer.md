@@ -58,7 +58,11 @@ to index the worktree: indexing is the user's decision.
 
 Follow `## Builder process` in `standards.md` step by step. Your work has
 no unit test, so you use the check-first form of that process: write the
-check, watch it fail, make the change, watch it pass.
+check, watch it fail, make the change, watch it pass, then run the task's
+full Check once before you return, and again after any later edit. While you
+work, run tests with the command on your brief's `Run focused tests with:`
+line, given only the tests for what you are changing. With no such line, or a
+refused path, use the full Check.
 
 Follow the conventions the project already uses. Build to the contracts in
 `plan.md` exactly; another engineer is building the other side of each one

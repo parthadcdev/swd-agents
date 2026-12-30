@@ -18,7 +18,7 @@ report in `reports/` must say `Verdict: pass`.
 | `standards-judge.md` | Principal | The judge's part of `standards.md`, written with `check_run.py --standards judge` before a judge dispatch; the judge reads it in place of `standards.md` |
 | `context.md` | Scout | Where in the project the requirement lands: files, line ranges, what changes with them. Read by the architect |
 | `diagnosis.md` | Debugger | In a bug run: the reproduction, the root cause with file and line, the causes ruled out and the failing test. Read by the architect, the builder that fixes the root cause and its code reviewer |
-| `plan.md` | Architect | Outcome, design, contracts, test command, task list in waves |
+| `plan.md` | Architect | Outcome, design, contracts, test command, task list and what each task depends on |
 | `staffing.md` | Principal | The agent, model and effort for each task, for the reviews and for the final check |
 | `ledger.md` | Principal only | One row per task: status, role, attempt count |
 | `activity.md` | Principal only | A timeline of the run, one line per event |
@@ -210,6 +210,8 @@ Must contain a test command line and at least one task:
 # Plan: cart total
 
 Test command: `python3 -m unittest`
+Schedule: by dependency
+Focused command: `python3 -m unittest {tests}`
 
 ## Outcome
 $ python3 -c "from shop.cart import total; print(total([(100, 2)], discount_percent=10))"
@@ -267,11 +269,19 @@ Rules for tasks:
 - `Role` is a builder: `generalist-engineer`, `backend-engineer`,
   `frontend-engineer`, `database-engineer`, `devops-engineer` or
   `docs-writer`.
-- `Wave` is a number. Wave 1 runs first.
+- `Wave` is a number: one more than the highest wave among the tasks a task
+  depends on, 1 with none. It shows how deep a task sits in the dependencies
+  and holds nothing back. A task starts when the tasks it depends on are
+  committed, no task being worked on shares a file with it, and the cap has
+  room.
 - `Files` is a comma-separated list of every file the task may create or
-  change, tests included. No file appears in two tasks of the same wave.
+  change, tests included. In a run that starts by dependency two tasks may
+  name the same file only when one depends on the other, directly or through
+  others; that says which goes first. Prefer tasks that share none.
 - `Depends` is `none` or a comma-separated list of task ids, each in an
-  earlier wave.
+  earlier wave. Nothing else orders tasks, so `Depends` names every task whose
+  result this one needs, the files its tests read included. When setting up a
+  test runner is `T1`, every other task depends on it.
 - `Check` is the command that proves the task is done.
 - `Outcome` is one line saying what observably exists or happens once the
   task is done.
@@ -288,6 +298,42 @@ Rules for tasks:
   exception to paths being relative to the worktree. The checker ignores the
   line, and `--slice builder:T<n>` prints it with the task.
 
+**The header.** The header is the text above the first line that starts `## `,
+and only it is read for the lines below. `--plan` and `--seal` report a
+problem with them.
+
+`Schedule: by dependency`, exactly once, makes the run start tasks by
+dependency. `--seal` copies it to `decisions.md`, and that copy decides from
+then on, so an amendment can neither drop nor add it. A run sealed before
+0.23.0 keeps the rules it was sealed under, amended or not, and its plan never
+gets a `Schedule:` line.
+
+In such a run two tasks that share a file must be ordered, and a task with
+more than 20 files gets a warning on standard error that changes no exit code
+and does not send the plan back.
+
+`Focused command:`, exactly once, is a command in backticks that holds
+`{tests}` once, as a word of its own outside quotes, or `none (<why>)`. A task
+may override it with a line of its own, `- Focused command:`, read like the
+trust boundary line. `swd-test.py` puts the test paths, each quoted, in place
+of `{tests}`.
+
+**The timeout rule.** It is six lines, all or none, each a Python regular
+expression in backticks, matched with `re.search` one line at a time; it
+needs a focused command in the header:
+
+    Focused command: `npx jest --runTestsByPath {tests}`
+    Failed suite: `^FAIL (\S+)`
+    Failed test: `^\s+● `
+    Failed total: `^Tests:\s+(\d+) failed`
+    Passed total: `^Tests:.*?(\d+) passed`
+    Timed out: `^\s+thrown: "Exceeded timeout of \d+ ms for a (test|hook)`
+    Other failure: `coverage threshold|worker process`
+
+`Failed suite`, `Failed total` and `Passed total` have exactly one group.
+When a plan should have the rule, and when not, is in the architect's
+instructions.
+
 ## ledger.md
 
 ```markdown
@@ -298,26 +344,192 @@ Rules for tasks:
 ```
 
 Status is one of `todo`, `in-progress`, `in-review`, `done`, `blocked`.
-`Attempts` counts dispatches of the task, starting at 1 for the first.
+`Attempts` counts dispatches of the task, starting at 1 for the first. Change
+the row to `in-progress` and add 1 to `Attempts` right after `--start` says
+yes, not before. A dispatch that then did not happen is logged as `return`.
 
 ## activity.md
 
 One line per event, oldest first:
 
 ```markdown
-- 10:00:00 dispatch T1 generalist-engineer (opus medium)
+- 10:00:00 start T1 generalist-engineer attempt 1, checkpoint not due
 - 10:04:12 return T1 report written
 - 10:04:30 dispatch T1 code-reviewer
 - 10:06:02 verdict T1 code-reviewer pass
 - 10:06:10 commit T1
-- 10:06:15 wave-done 1
 - 10:09:40 done all tasks complete
 ```
 
 The form is `- <HH:MM:SS> <event> <detail>`. Events: `dispatch`, `return`,
-`verdict`, `commit`, `fix`, `replan`, `ruling`, `wave-done`, `blocked`,
-`done`. Every task has at least one `dispatch` line naming its id. The last
-line of a finished run is a `done` event.
+`verdict`, `commit`, `fix`, `replan`, `ruling`, `wave-done`, `start`,
+`checkpoint`, `resume`, `blocked`, `done`. `wave-done` is for a run sealed
+before 0.23.0. Every task has at least one `dispatch` or `start` line naming
+its id. Give each line one task id and write an agent's name bare, with no
+punctuation attached: the cap counts from these lines. A `resume` line empties
+the count. The last line of a finished run is a `done` event.
+
+**Starting a builder.** `check_run.py --start T<n> <run>` runs before every
+builder dispatch, fixes and resumed tasks included: dispatch only when it says
+yes. Run it one call at a time, never two in one message: it reads, then
+writes. Allowed, it prints `<T> may start`, appends the line below and exits 0:
+
+    - HH:MM:SS start <T> <role> attempt <n>, checkpoint <state>
+
+`<state>` is `failed`; else `due, <n> uncovered`; else, for a task with
+dependencies in a production run, `covered by checkpoint-<NNN>`; else
+`not due`. In a run sealed before 0.23.0 the line has no `, checkpoint <state>`
+part. It writes the `start` line, so nobody logs one by hand, and `swd-log.py`
+refuses it with `'start' is written only by check_run.py --start`. Refused, it
+prints every reason, one per line (the first two stop the check), appends
+nothing to `activity.md` and exits 1:
+
+    <T> is not in plan.md
+    the plan is not sealed: no 'Plan checksum:' line in decisions.md
+    <T> is still being worked on: <agent>, <agent>
+    <T> depends on <D>, which is not committed: <why>
+    <T> shares <file> with <O>, which is <status>
+    <T> shares <file> with <O>, which is being built
+    <T> shares <file> with <O>, which has uncommitted changes
+    the cap is <n> and <m> agents are working: <label> <agent>, ...
+    a checkpoint is due and nothing is being edited: run swd-test.py <run> checkpoint first
+    a checkpoint is due and <n> task commits have none: start nothing new until it has run
+    <W>'s Check waits to run again without the uncommitted changes of <O>: start nothing new until it has
+
+In place of the second line it can print the seal's own lines for a plan or
+staffing changed since it was sealed. `<why>` is `its ledger row is <status>`,
+`no '<D>:' commit since the base`, `uncommitted changes in <file>`,
+`it is being built` or `it is not in plan.md`. The last three reasons hold
+first starts only, never a fix or a resumed task. It also refuses when it
+cannot read what it decides from (`missing ledger.md` or a ledger line,
+`activity.md: cannot be read` or `cannot be written`, git's history or status,
+and in an older run a task with no wave number). The
+design-decision reasons are under `## decisions.md`. In a run sealed before
+0.23.0 `--start` answers by waves, with these in place of the dependency line:
+
+    <T> is in wave <w>, and <O> of wave <v> is not committed: <why>
+    <T> is in wave <w>, and the last wave-<v> run of the test suite did not pass
+    <T> is in wave <w>, and there is no wave-<v> run
+
+**Checkpoints.** A production run that starts by dependency runs the plan's
+`Test command:` with `swd-test.py <run> checkpoint` between tasks. One is due
+when a task not yet committed has all its dependencies committed and at least
+one of them is not covered by a passing checkpoint, or when the last one failed
+and a commit has landed since. A due checkpoint does not by itself stop a
+start. It holds first starts once it could have run (nothing is being edited)
+or once 3 task commits are uncovered; fixes and resumed tasks are never held.
+While no commit has landed after a failed one its state is `failed`, not due,
+and it holds nothing by script, but only its fix may start. Once that fix is
+committed the checkpoint is due, and is run again. A failed checkpoint or final
+run is never simply run again. The final run stays in every mode.
+
+**What `swd-test.py` refuses.** A refusal exits 2, prints one line per cause
+on standard error and records nothing:
+
+    this run goes by waves: use wave-<n>
+    this run goes by dependency: use checkpoint
+    <label> runs only when nothing is being edited: <file> has uncommitted changes (T2), T4 is being built
+    the plan has no Focused command for <T>: run the full Check
+    not a test path: '<path>': only letters, digits and . _ - + @ / ( ) [ ] may be used; run the full Check instead
+    not a test path: '<path>': give a path inside the worktree that does not start with '-'
+    not a test path: '<path>': no such file or folder in the worktree
+    the plan is not sealed: no 'Plan checksum:' line in decisions.md
+    plan.md: changed while this run was waiting to start: run it again
+    cannot read the files of <work>: <error>
+
+A run that starts by dependency also refuses a plan or staffing changed since
+the seal, with the seal's own lines, so seal again right after a change to
+`staffing.md`. `checkpoint` and `final` are the two labels refused while
+anything is being edited.
+
+**Parallel Checks.** A Check runs in parallel by default, and a few fragile
+suites are no reason to make it serial: give the timeout rule instead. The
+focused template must take its paths literally. Jest reads bare arguments as
+patterns, so it needs `--runTestsByPath`; check the runner's own help. The
+template must run exactly the paths it is given and every test in them: no name
+filter, and no option that skips tests, retries them or ignores failures.
+Anchor `Timed out:` to the runner's own wording: a loose pattern marks a real
+failure as a timeout. `Passed total:` must match only the runner's own total of
+passed tests. Give no timeout rule for a command that can fail for anything but
+a test, such as a coverage threshold or a lint step in the same script, or for
+a runner that stops at its first failure (`--bail`, `-x`, a fail-fast script),
+whose unrun suites a pass would cover. With no rule a failure is a failure.
+Beside a timeout rule a focused template, the header's or a task's own, is held
+to a list of characters, so it cannot chain steps or invert an exit code.
+
+**What `--plan` and `--seal` print** about a plan's header and tasks, those for
+a task's own template naming it (`T1`); the `warning:` line comes from `--plan`
+alone:
+
+    plan.md: needs exactly one line 'Schedule: by dependency' above its first '## ' heading
+    plan.md: this run was sealed under the wave rules and keeps them; remove the 'Schedule:' line
+    plan.md: T2 and T5 both own a.py and neither depends on the other; say in Depends which goes first
+    warning: plan.md: T3 lists 59 files; split it if it holds independent changes
+    plan.md: needs exactly one line 'Focused command: `<command with {tests}>`' or 'Focused command: none (<why>)' above its first '## ' heading
+    plan.md: 'Focused command:' must hold {tests} once, as a word of its own outside quotes
+    plan.md: T1 'Focused command:' must be a command with {tests} in backticks, or 'none (<why>)'
+    plan.md: the timeout rule needs all of 'Failed suite:', 'Failed test:', 'Failed total:', 'Passed total:', 'Timed out:' and 'Other failure:', once each, and a Focused command
+    plan.md: '<name>:' is not a pattern with <0 or 1> group: <pattern>
+    plan.md: 'Timed out:' must not match the empty string: <pattern>
+    plan.md: 'Focused command:' may hold only letters, digits, spaces and . _ - + @ / = : , besides {tests}, and must not start with '-', when the plan has a timeout rule
+
+**Running tests.** A builder writes the failing and passing runs as focused
+runs, with the command on its brief's `Run focused tests with:` line, given
+only the tests for what is being changed. Then it runs the full Check once,
+with `Run tests with:`, before returning, and again after any later edit. With
+no focused line, or a refused path, it uses the full Check. In quick mode the
+project's test command still runs too, as the plan's `Test command:` line
+writes it. The forms are:
+
+    swd-test.py <run> <T>                              the task's full Check
+    swd-test.py <run> <T> --focused <path> [<path>...]  the focused template
+    swd-test.py <run> checkpoint                        the Test command, in a run that starts by dependency
+    swd-test.py <run> wave-<n>                          the Test command, in an older run
+    swd-test.py <run> final                             the Test command
+
+**Timeout reruns.** The script alone decides, and only when the first exit code
+is from 1 to 123, the output shows no other failure, the runner's total of
+failed tests equals the timeouts found, and every failure has the timeout text
+on its `Failed test` line or the first non-blank line after it. Each timed-out
+suite then runs once, alone, with the header's template, and passes when it
+exits 0 with 1 or more tests passed. All pass: the final exit is 0. Anything
+else leaves the first exit standing.
+
+**What `--task` asks** of a run that starts by dependency, each line starting
+`evidence: `:
+
+    evidence: <T> has no full Check recorded; run swd-test.py <run> <T>
+    evidence: <T>'s last full Check did not pass (evidence/<name>)
+    evidence: <T>'s files changed since its last full Check (evidence/<name>)
+    evidence: <T>'s files cannot be read: <error>
+    evidence: <T> failed (evidence/<F>) and then passed on the same files (evidence/<P>): running again does not clear a failure
+
+The second ends `; it ran beside uncommitted changes of <ids> (<files>): run it again before any fix, once they are gone`
+when the run had other edits. The last ends
+`; run it again once <files> are committed` when it still ran beside them.
+
+**A pass on files that once failed** counts only with a cause on record: the
+other edits it ran beside are gone, a real commit (one that changes a file) of
+another task that already had one landed since, or, in an attended run only,
+the user's `Rerun allowed:` line. This holds for every earlier failing full
+Check on the same `Files:`, however far back.
+
+**A Check that failed beside other edits.** The builder looks for a cause in
+its own files first, says what it saw under `## Concerns`, and returns. The
+principal runs the full Check again, with no fix, once those changes are
+committed; `--start` holds new tasks until then. A second failure without them
+is a real failure and goes to the Fix loop. A failure nothing in the files
+explains, such as a service that was down, is a blocker: ask the user. An
+unattended run stops as blocked.
+
+**What the finished-run check asks** of such a run besides: a failing run
+recorded before each builder task's first passing full Check, its last full
+Check passing, a passing `final`, and:
+
+    ledger.md: <T> has <a> attempts and activity.md has <s> 'start' lines: every builder dispatch goes through check_run.py --start
+    activity.md: <T> started while a checkpoint was held
+    evidence: <T> started on work no passing checkpoint covers
+    evidence: the last checkpoint run of the test suite did not pass
 
 ## decisions.md
 
@@ -365,10 +577,10 @@ architect, the builders and the two reviewers carry
 No check reads it, so a run from before 0.16.0, which has none, still
 checks clean.
 
-When there is a cap, `swd-test.py` also takes a lock on
-`.swd/test.lock` in the project before it runs a test command and keeps it
-until the evidence is written, so only one test suite runs at a time for
-the project. A run that has to wait prints
+When there is a cap, `swd-test.py` also takes a lock on `.swd/test.lock` in
+the project before it runs a test command and keeps it until the evidence is
+written, any timeout reruns included, so only one test suite runs at a time
+for the project. A run that has to wait prints
 `waiting for another test run of this project to end`. The lock file is
 never deleted and is not part of any task's changes.
 
@@ -380,6 +592,64 @@ Remove the file and run again. On a file system that cannot lock, the test
 runs without the lock, records its evidence as usual, and prints
 `could not lock .swd/test.lock on this file system; running this test without the lock`
 on standard error.
+
+`--seal` on a run that starts by dependency also appends
+`Schedule sealed: by dependency` after the checksum lines. It counts only as
+part of a seal block: on the line straight after a `Plan checksum:` line, or
+after the `Staffing checksum:` line that follows one. Quoted text in
+`decisions.md` is indented, and the first line added after a seal is never
+quoted text.
+
+**Failed parts and design decisions.** A report with `Verdict: fail` names the
+part of each finding that fails it (**Parts**, under `## Checker reports`).
+Before it decides, `--start` reads the code and security reviews, a task's and
+the final ones, and for each `Part:` line not collected before appends a line:
+
+    Failed part: T2 P1, attempt 1, reports/T2-code-reviewer.md, 1a2b3c4d5e6f: save and upload can overlap
+
+After the second failed review on one part, no fix goes out until the design
+decision is recorded, as `Design decision: <T> <P>: <text>` below the second
+attempt's line. On Fable 5.2 the principal decides. Otherwise the judge does,
+in every run, unattended included, so the judge now has four points, not
+three; the principal decides itself only when the judge cannot be reached. The
+order is: `--start`, which records the second `Failed part:` line and refuses;
+the judge; the `Judge ruling:` and `Design decision:` lines; `--start` again.
+The decision says which design, what to take out and what test proves it, and
+goes in the fix's brief. When it changes the plan's contracts or files, the
+architect amends the plan. If the same part fails again after it, the next
+step is the root-cause re-plan at once, whatever `Attempts` says. Whichever
+comes first, that or `Attempts` 4, causes the one re-plan; then the build
+playbook's **If the re-planned work also fails** holds. Its **Three fixes, then
+re-plan.** still holds for all other failures. The `--start` reasons:
+
+    reports/<name>: Verdict: fail with no 'Part: <T>, ...' line; send it back to its reviewer to add one
+    reports/<name>: 'Part: <T>, P9': <T> has no such part; send it back to its reviewer
+    <T> <P> (<name>) failed review after attempts <a> and <b>: record 'Design decision: <T> <P>: <the design>' in decisions.md before the next fix
+    <T> <P>: the conductor is on <model>, so its design decision needs the Fable judge first: a 'Judge ruling: ...' line, or 'Judge unreachable: ...', above it
+    <T> <P> (<name>) failed again after its design decision: the next step is a re-plan, sealed again
+
+**Other lines the rules read.** `Rerun allowed: T3-004, <their words>` clears
+one failed run (see `## activity.md`); it is written only on the user's word,
+when something like a service being down failed it, and a run `/swd:queue`
+started ignores it.
+
+Set a task's changes aside in two cases only: every task with uncommitted
+changes has returned and each waits for another to commit, or a fix cannot
+start because the task holding a shared file waits for that fix. Never do it
+while a builder is working on the files. The lowest task number (in the second
+case the fix) goes first and each other one is set aside: set its row to
+`todo`, then
+
+    git -C <work> stash push -u -m "swd <run name> T3" -- <T3's changed files>
+    git -C <work> stash list --format="%H %gs"
+
+and write `Set aside: T3 <sha>`. When the first task has passed, been reviewed
+and been committed, run `git -C <work> stash apply <sha>`, add
+`Restored: T3 <sha>`, set the row back to `in-progress` and run its Check
+again. This is no new dispatch, so `Attempts` stays as it is. Never
+`stash pop`: the stash is shared with the user's copy. A conflict goes to that
+task's builder. When the task is committed, drop the entry, finding its number
+by its message.
 
 Before the seal the principal adds one line, `Plan judged: <one sentence>`,
 saying the plan was judged against the spec.
@@ -516,6 +786,42 @@ None.
 
 A fix for a task overwrites the same report with the new evidence.
 
+When `swd-test.py` refuses a run it exits 2, records nothing and says why.
+
+**Evidence records.** A record is `evidence/<label>-<n>.txt`. Headers are read
+only above the first line that is exactly `---`. An older run's record has
+`Command:`, `Exit:` and `When:`. A run that starts by dependency adds, in this
+order:
+
+    Kind: full | focused | suite
+    First exit: <code>
+    Rerun alone: exit <code>, <path>
+    Timeout rerun: not tried, <why>
+    Commit: <HEAD sha>
+    Files: <fingerprint>
+    Files after: <fingerprint>
+    Other edits: <JSON object>
+
+`Exit:` is the final result. `Kind:` is `full` for the task's Check, `focused`
+for chosen tests and `suite` for a checkpoint or the final run. A record with
+no `Kind:` line counts as a full Check; a focused run never stands for one.
+`Commit:` is HEAD when the run began. `First exit:` is there only when reruns
+were tried, with one `Rerun alone:` line per suite (`exit 0 but no test ran` is
+a failure). `Timeout rerun:` is on a failed Check or suite run whose plan has a
+timeout rule and got no rerun, saying why. `Files:` fingerprints the task's
+files, or for a suite run the tree; `Files after:` holds the first fingerprint
+that differed from `Files:`, or the same one when none did. `Other edits:` maps
+each uncommitted file of another task to its ids, leaving out the task's own
+files and files no task owns. A run passed when `Exit:` is 0 and `Files after:`
+equals `Files:`. When they differ the script prints
+`files changed while the tests ran: this run does not count` and returns 1
+where the command returned 0. So files a test run leaves behind must be in
+`.gitignore`, or a suite run does not count, and a test run that rewrites an
+owned file never passes. The last line is
+`exit <code>; recorded in evidence/<name>`, or after reruns:
+
+    exit <code> after running <n> timed-out suites alone (first exit <code>); recorded in evidence/<name>
+
 ## Checker reports
 
 A checker report has a verdict line and a findings section:
@@ -525,6 +831,7 @@ Verdict: fail
 
 ## Findings
 - high, shop/cart.py:14 — apply_discount subtracts the percent as an amount. Multiply by (1 - percent / 100).
+Part: T1, new: the percent is subtracted as an amount
 ```
 
 The verdict line is exactly `Verdict: pass` or `Verdict: fail`, and a report
@@ -538,6 +845,32 @@ a line.
 | Code review of the whole change | `reports/final-code-reviewer.md` |
 | Security review of the whole change | `reports/final-security-reviewer.md` |
 | Final QA | `reports/final-qa-engineer.md` |
+
+**Not running the Check again.** In the review of one task, when its last full
+record has `Exit: 0` and a `Files after:` line equal to its `Files:` line, the
+principal has checked it belongs to the files as they are: the code reviewer
+reads it and does not run the Check again unless there is a reason, which goes
+in the report under `## Check run again`. Otherwise it runs it. Any focused
+test may be run, with the command on the brief's `Run focused tests with:`
+line; with no such line, none. The code is read either way. A record with
+`First exit:` is a pass after a timeout rerun: read what timed out. A fix that
+changed no file fails.
+
+**Parts.** In a failing report each finding that fails it has one line at the
+left margin under it:
+
+    Part: T2, new: save and upload can overlap
+    Part: T2, P1
+
+A part is one underlying cause. Before you write a failing report, read the
+`Failed part: T<n>` lines of the task in `decisions.md`. Take each finding that
+fails the review and ask, for each earlier part, lowest number first: 1. Is it
+the same wrong behaviour, still there or back? 2. Would one change at that
+part's cause have prevented both? 3. Is the defect in code that a fix for that
+part added or changed? The first yes makes it that part: write
+`Part: T<n>, P<k>`. Three noes make it a new one: write
+`Part: T<n>, new: <what is wrong, in a few words>`. In doubt, it is the earlier
+part. Which reviewer found it counts for nothing.
 
 ## Judge reports
 
@@ -649,7 +982,11 @@ with the normal process for every comment.
 ## Commits
 
 - A task commit has the subject `T<n>: <title>` and changes only that task's
-  files.
-- A prototype-mode wave commit has the subject `W<n>: <summary>` and changes
-  only files owned by tasks in that wave.
+  files. One commit per task, in every mode, as soon as its Check passes
+  `--task` (and, in production, its reviews). A task that changed nothing is
+  committed with `--allow-empty`.
+- A `W<n>: <summary>` commit is only for a run from before 0.23.0, where it
+  changes only files owned by the tasks it covers. A run that starts by
+  dependency refuses it:
+  `commit 'W1: ...': this run commits per task, as 'T<n>: <title>'`.
 - Files under `.swd/` may be included in any commit.

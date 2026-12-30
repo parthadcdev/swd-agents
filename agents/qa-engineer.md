@@ -47,12 +47,13 @@ whatever file names it.
 
 ## Process
 
-The principal runs the test suite itself, with a script, between waves and
+The principal runs the test suite itself, with a script, at checkpoints and
 before it dispatches you; the results are in `evidence/` in the run folder.
 Your job is what a script cannot do.
 
-1. Read the latest `evidence/final-*.txt`. If its `Exit:` line is not 0,
-   the verdict is fail: say so and stop.
+1. Read the latest `evidence/final-*.txt`. If its `Exit:` line is not 0, or it
+   has a `Files:` line and its `Files after:` line differs from it, the verdict
+   is fail: say so and stop.
 2. Run the project's lint, type check and build, where the project has
    them (the project notes list the commands). These are the project's own
    commands, the first kind in step 5: run them as given. Any failure
@@ -98,6 +99,10 @@ Your job is what a script cannot do.
    the Outcome's commands and again after them: a tracked file the second
    shows changed and the first did not is a finding that names the file
    and the command, and it fails the run.
+
+   The plan's `Focused command:` and a task's own are not yours to run: run
+   none, and never fill in `{tests}` by hand. For a narrower run than the whole
+   suite, run a task's `- Check:`.
 
 If a check needs a sample input or a throwaway file, create it in
 `scratch/` inside the run folder and pass its path to the program. Do not

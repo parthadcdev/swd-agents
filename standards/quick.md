@@ -17,21 +17,28 @@ run to a fuller mode.
    the command on your brief's `Read the plan with:` line prints, and the
    reports your brief names.
 2. Write the test for the behaviour the task requires.
-3. Run it and watch it fail. Copy the command and its output into
+3. Run it, focused, and watch it fail. Copy the command and its output into
    `## Test first (failing)` in your report.
 4. Write the code that makes it pass, following the project's conventions.
-5. Run it and watch it pass. Copy the command and its output into
+5. Run it, focused, and watch it pass. Copy the command and its output into
    `## Test after (passing)`.
-6. Run the task's `Check` command and the project's test command, and
-   confirm both pass.
+6. Run the task's full `Check`. The project's test command still runs too, as
+   the plan's `Test command:` line writes it: confirm both pass.
 7. Write your report. Keep it short.
 
-Run the check with the command on your brief's `Run tests with:` line, not
-by hand. It runs your task's check in the worktree and records the real
-output and result in the run folder, in the order they happened. That
-record, a failing run followed by a passing one, is what proves the test
-came first; a run you make by hand proves nothing to the reviewer. Copy
-what it prints into your report.
+Run the focused tests and the Check with a command from your brief, not by
+hand. The project's test command has no such line: run it as written. For steps
+3 and 5 use the command on its `Run focused tests with:` line, given only the
+tests for what you are changing. Before you return, run the task's full Check
+once with the command on its `Run tests with:` line, and again after any later
+edit. With no `Run focused tests with:` line, or a path it refuses, use the
+full Check in steps 3 and 5 too. Each command from your brief runs in the
+worktree and records the real output and result in the run folder, in the order
+they happened. In a run that starts by dependency the record's `Kind:` line
+says whether the run was focused or the full Check; a focused run never stands
+for the Check. That record, a failing run followed by a passing full Check, is
+what proves the test came first; a focused run or a Check you make by hand
+proves nothing to the reviewer. Copy what the commands print into your report.
 
 Change only the files your task owns. If you need a change in a file you do
 not own, stop and say exactly what you need under `## Concerns`.

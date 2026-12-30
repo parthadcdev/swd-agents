@@ -855,8 +855,8 @@ class StructureTest(unittest.TestCase):
             "`opus`, change that row to `opus` before you dispatch the fix",
             "a rule, not a judgement call",
             "a reviewer's `Verdict: fail`, the task's own tests failing where the mode has no per-task "
-            "review, a failed run of the test suite for a wave or for the final check that the task owns, "
-            "and a failed final QA or final review that the task owns",
+            "review, a failed run of the test suite for ",
+            "that the task owns, and a failed final QA or final review that the task owns",
             "A re-dispatch for a missing or unusable report, a report sent back for correction, and a "
             "dispatch the permission system refused are not failed checks and do not move the model",
             "raise the `review` and `final` rows to at least",
@@ -872,6 +872,7 @@ class StructureTest(unittest.TestCase):
         )
         present = (
             ("models.md", models, both + (
+                "for a checkpoint or for the final check",
                 "the architect, the code reviewer, the security reviewer and QA start from Opus 5.6 at `medium`",
                 "are not Anthropic's guidance",
                 "the project owner's rule, set on 2026-11-17",
@@ -880,6 +881,7 @@ class StructureTest(unittest.TestCase):
                 "the owner's rule is kept unless the owner changes it",
             )),
             ("build", build, both + (
+                "for a wave or for the final check",  # the playbook's wording moves in 0.23.0's own task
                 "A task already on `opus` that fails again",
                 "If a check failed and the task's row is below `opus`",
             ) + table),
@@ -4924,6 +4926,499 @@ class Opus56Release022Test(unittest.TestCase):
                 with self.subTest(file=str(path.relative_to(ROOT)), at=text[max(0, hit.start() - 60):hit.end()]):
                     self.assertTrue("Opus 5.6" in text[max(0, hit.start() - 200):hit.end() + 200])
         self.assertGreater(seen, 0)
+
+
+# 0.23.0 (T8): what contract C9 assigns to the standards and the agent instructions.
+BUILDERS_023 = BUILDERS_019
+SAME_PART_023 = (
+    "A part is one underlying cause. Before you write a failing report, read the `Failed part: T<n>` lines of "
+    "the task in `decisions.md`. Take each finding that fails the review and ask, for each earlier part, lowest "
+    "number first: 1. Is it the same wrong behaviour, still there or back? 2. Would one change at that part's "
+    "cause have prevented both? 3. Is the defect in code that a fix for that part added or changed? The first "
+    "yes makes it that part: write `Part: T<n>, P<k>`. Three noes make it a new one: write "
+    "`Part: T<n>, new: <what is wrong, in a few words>`. In doubt, it is the earlier part.",
+    "Which reviewer found it counts for nothing.",
+)
+# A focused command is the project's own only through swd-test.py's path checks (ruling on T8's security review).
+OWN_023 = (
+    "The plan's `Focused command:` and a task's own count as the project's own commands only when run with the "
+    "command on a brief's `Run focused tests with:` line, which checks the test paths. Nobody fills in `{tests}` by "
+    "hand, and QA and the final reviews run none."
+)
+EXACT_023 = (
+    "must run exactly the paths it is given and every test in them: no name filter, and no option that skips tests, "
+    "retries them or ignores failures"
+)
+TIMEOUT_023 = (
+    "A Check runs in parallel by default, and a few fragile suites are no reason to make it serial",
+    "`--runTestsByPath`",
+    "Give no timeout rule for a command that can fail for anything but a test",
+    "`--bail`",
+    "With no rule a failure is a failure.",
+)
+RUN_AGAIN_023 = (
+    "The principal runs the full Check again, with no fix, once those changes are committed",
+    "A second failure without them is a real failure and goes to the Fix loop.",
+    "say what you saw under `## Concerns`",
+    "do not run it again to get a pass",
+)
+STEPS_023 = (
+    "`Run focused tests with:`",
+    "given only the tests for what you are changing",
+    "`Run tests with:`",
+    "again after any later edit",
+    "a focused run never stands for the Check",
+)
+AGENT_STEPS_023 = (
+    "`Run focused tests with:`",
+    "given only the tests for what you are changing",
+    "run the task's full Check once before you return, and again after any later edit",
+    "With no such line, or a refused path, use the full Check.",
+)
+NEEDLES_023 = {
+    "standards/production.md": STEPS_023 + RUN_AGAIN_023 + (
+        "`Kind:`", "fix one you find and run the Check again"),
+    "standards/prototype.md": STEPS_023 + RUN_AGAIN_023 + (
+        "One commit per task, subject `T<n>: <title>`", "`--allow-empty`",
+        "fix one you find and run the Check again"),
+    "standards/quick.md": STEPS_023 + (
+        "The project's test command still runs too, as the plan's `Test command:` line writes it: confirm both pass.",
+        "Run the focused tests and the Check with a command from your brief, not by hand.",
+        "The project's test command has no such line: run it as written.",
+        "a focused run or a Check you make by hand proves nothing to the reviewer",
+    ),
+    "standards/models.md": ("a failed run of the test suite for a checkpoint",),
+    "standards/run-folder.md": STEPS_023[:1] + RUN_AGAIN_023[:2] + SAME_PART_023 + TIMEOUT_023 + (
+        EXACT_023,
+        "Anchor `Timed out:` to the runner's own wording: a loose pattern marks a real failure as a timeout.",
+        "`Passed total:` must match only the runner's own total of passed tests.",
+        # S10: running tests
+        "given only the tests for what is being changed",
+        "Then it runs the full Check once, with `Run tests with:`, before returning, and again after any later edit.",
+        "With no focused line, or a refused path, it uses the full Check.",
+        "In quick mode the project's test command still runs too, as the plan's `Test command:` line writes it.",
+        "`Kind:` is `full` for the task's Check, `focused` for chosen tests and `suite` for a checkpoint or the final "
+        "run. A record with no `Kind:` line counts as a full Check; a focused run never stands for one.",
+        "`Commit:` is HEAD when the run began.",
+        # S3
+        "runs before every builder dispatch, fixes and resumed tasks included: dispatch only when it says yes",
+        "Run it one call at a time, never two in one message: it reads, then writes.",
+        "add 1 to `Attempts` right after `--start` says yes, not before",
+        "A dispatch that then did not happen is logged as `return`.",
+        "nobody logs one by hand",
+        "In a run sealed before 0.23.0 the line has no `, checkpoint <state>` part.",
+        "The last three reasons hold first starts only, never a fix or a resumed task.",
+        "the `warning:` line comes from `--plan` alone",
+        # S6: when a checkpoint is due, the bound and a failed one
+        "One is due when a task not yet committed has all its dependencies committed and at least one of them is not "
+        "covered by a passing checkpoint, or when the last one failed and a commit has landed since.",
+        "A due checkpoint does not by itself stop a start.",
+        "It holds first starts once it could have run (nothing is being edited) or once 3 task commits are uncovered; "
+        "fixes and resumed tasks are never held.",
+        "While no commit has landed after a failed one its state is `failed`, not due, and it holds nothing by script, "
+        "but only its fix may start.",
+        "Once that fix is committed the checkpoint is due, and is run again.",
+        "The final run stays in every mode.",
+        # S8, S9
+        "The builder looks for a cause in its own files first",
+        "`--start` holds new tasks until then",
+        "is a blocker: ask the user. An unattended run stops as blocked.",
+        "it is written only on the user's word",
+        "a run `/swd:queue` started ignores it",
+        "This holds for every earlier failing full Check on the same `Files:`, however far back.",
+        "Set a task's changes aside in two cases only: every task with uncommitted changes has returned and each "
+        "waits for another to commit, or a fix cannot start because the task holding a shared file waits for that "
+        "fix. Never do it while a builder is working on the files.",
+        "The lowest task number (in the second case the fix) goes first and each other one is set aside",
+        "This is no new dispatch, so `Attempts` stays as it is.",
+        "Never `stash pop`: the stash is shared with the user's copy.",
+        "A conflict goes to that task's builder.",
+        "drop the entry, finding its number by its message",
+        # S12
+        "In the review of one task, when its last full record has `Exit: 0` and a `Files after:` line equal to its "
+        "`Files:` line, the principal has checked it belongs to the files as they are",
+        "Any focused test may be run, with the command on the brief's `Run focused tests with:` line; with no such "
+        "line, none.",
+        "The code is read either way.",
+        "is a pass after a timeout rerun: read what timed out",
+        "In a failing report each finding that fails it has one line at the left margin under it:",
+        # S14
+        "no fix goes out until the design decision is recorded",
+        "On Fable 5.2 the principal decides. Otherwise the judge does, in every run, unattended included",
+        "the principal decides itself only when the judge cannot be reached",
+        "The order is: `--start`, which records the second `Failed part:` line and refuses; the judge; the `Judge "
+        "ruling:` and `Design decision:` lines; `--start` again.",
+        "The decision says which design, what to take out and what test proves it, and goes in the fix's brief.",
+        "When it changes the plan's contracts or files, the architect amends the plan.",
+        "If the same part fails again after it, the next step is the root-cause re-plan at once, whatever `Attempts` "
+        "says.",
+        "Whichever comes first, that or `Attempts` 4, causes the one re-plan; then the build playbook's **If the "
+        "re-planned work also fails** holds.",
+        "Its **Three fixes, then re-plan.** still holds for all other failures.",
+        # S1, S2
+        "one more than the highest wave among the tasks a task depends on, 1 with none",
+        "It shows how deep a task sits in the dependencies and holds nothing back.",
+        "A task starts when the tasks it depends on are committed, no task being worked on shares a file "
+        "with it, and the cap has room.",
+        "two tasks may name the same file only when one depends on the other, directly or through others",
+        "`Depends` names every task whose result this one needs, the files its tests read included",
+        # C1, C2 and the plan refusals
+        "Schedule: by dependency",
+        "plan.md: needs exactly one line 'Schedule: by dependency' above its first '## ' heading",
+        "plan.md: this run was sealed under the wave rules and keeps them; remove the 'Schedule:' line",
+        "plan.md: needs exactly one line 'Focused command: `<command with {tests}>`' or 'Focused command: "
+        "none (<why>)' above its first '## ' heading",
+        "plan.md: 'Focused command:' must hold {tests} once, as a word of its own outside quotes",
+        "plan.md: the timeout rule needs all of 'Failed suite:', 'Failed test:', 'Failed total:', "
+        "'Passed total:', 'Timed out:' and 'Other failure:', once each, and a Focused command",
+        "plan.md: '<name>:' is not a pattern with <0 or 1> group: <pattern>",
+        "plan.md: 'Timed out:' must not match the empty string: <pattern>",
+        "may hold only letters, digits, spaces and . _ - + @ / = : , besides {tests}, and must not start "
+        "with '-', when the plan has a timeout rule",
+        "plan.md: T2 and T5 both own a.py and neither depends on the other; say in Depends which goes first",
+        "warning: plan.md: T3 lists 59 files; split it if it holds independent changes",
+        # S3, S6, the start reasons
+        "`check_run.py --start T<n> <run>`",
+        "<T> may start",
+        "- HH:MM:SS start <T> <role> attempt <n>, checkpoint <state>",
+        "'start' is written only by check_run.py --start",
+        "the plan is not sealed: no 'Plan checksum:' line in decisions.md",
+        "<T> is still being worked on: <agent>, <agent>",
+        "<T> depends on <D>, which is not committed: <why>",
+        "<T> shares <file> with <O>, which is <status>",
+        "the cap is <n> and <m> agents are working: <label> <agent>, ...",
+        "a checkpoint is due and nothing is being edited: run swd-test.py <run> checkpoint first",
+        "a checkpoint is due and <n> task commits have none: start nothing new until it has run",
+        "<W>'s Check waits to run again without the uncommitted changes of <O>: start nothing new until it has",
+        "<T> is in wave <w>, and <O> of wave <v> is not committed: <why>",
+        "only its fix may start",
+        "never simply run again",
+        # C8, S14
+        "Part: T2, P1",
+        "Failed part: T2 P1, attempt 1, reports/T2-code-reviewer.md, 1a2b3c4d5e6f:",
+        "Design decision: <T> <P>: <text>",
+        "Verdict: fail with no 'Part: <T>, ...' line; send it back to its reviewer to add one",
+        "<T> has no such part; send it back to its reviewer",
+        "failed review after attempts <a> and <b>: record 'Design decision: <T> <P>: <the design>'",
+        "so its design decision needs the Fable judge first",
+        "failed again after its design decision: the next step is a re-plan, sealed again",
+        "four points",
+        "Part: T1, new: the percent is subtracted as an amount",
+        "When setting up a test runner is `T1`, every other task depends on it.",
+        # decisions.md
+        "Schedule sealed: by dependency",
+        "Quoted text in `decisions.md` is indented, and the first line added after a seal is never quoted text.",
+        "Rerun allowed: T3-004, <their words>",
+        "Set aside: T3 <sha>",
+        "Restored: T3 <sha>",
+        "stash apply",
+        # S22 and swd-test.py's refusals
+        "this run goes by waves: use wave-<n>",
+        "this run goes by dependency: use checkpoint",
+        "<label> runs only when nothing is being edited:",
+        "the plan has no Focused command for <T>: run the full Check",
+        "not a test path: '<path>': only letters, digits and . _ - + @ / ( ) [ ] may be used; run the full "
+        "Check instead",
+        "not a test path: '<path>': give a path inside the worktree that does not start with '-'",
+        "not a test path: '<path>': no such file or folder in the worktree",
+        "plan.md: changed while this run was waiting to start: run it again",
+        "cannot read the files of <work>: <error>",
+        "First exit: <code>", "Rerun alone: exit <code>, <path>", "Timeout rerun: not tried, <why>",
+        "Files after: <fingerprint>", "Other edits: <JSON object>",
+        "the first fingerprint that differed from `Files:`",
+        "files changed while the tests ran: this run does not count",
+        "must be in `.gitignore`",
+        "from 1 to 123",
+        "first non-blank line after it",
+        "exit <code> after running <n> timed-out suites alone (first exit <code>); recorded in evidence/<name>",
+        "evidence: <T> has no full Check recorded; run swd-test.py <run> <T>",
+        "evidence: <T>'s last full Check did not pass (evidence/<name>)",
+        "run it again before any fix, once they are gone",
+        "evidence: <T>'s files changed since its last full Check (evidence/<name>)",
+        "evidence: <T>'s files cannot be read: <error>",
+        "running again does not clear a failure",
+        "run it again once <files> are committed",
+        "every builder dispatch goes through check_run.py --start",
+        "<T> started while a checkpoint was held",
+        "evidence: <T> started on work no passing checkpoint covers",
+        "evidence: the last checkpoint run of the test suite did not pass",
+        # S12, S19
+        "## Check run again", "A fix that changed no file fails.",
+        "`--allow-empty`", "commit 'W1: ...': this run commits per task, as 'T<n>: <title>'",
+    ),
+    "agents/architect.md": TIMEOUT_023 + (OWN_023, EXACT_023,
+        "Write each under the same limits; the principal and the judge read them, and the timeout rule, before the "
+        "gate.",
+        "Anchor `Timed out:` to the runner's own wording",
+        "`Passed total:` must match only the runner's own total of passed tests.",
+        "one more than the highest wave among the tasks it depends on, 1 with none",
+        "two tasks may name the same file only when one depends on the other, directly or through others",
+        "`Depends` names every task whose result this one needs, the files its tests read included",
+        "every other task depends on it",
+        "Split independent changes into tasks of their own",
+        "A `warning:` line does not send the plan back",
+        "`Schedule: by dependency`",
+        "may hold only letters, digits, spaces and `. _ - + @ / = : ,` besides `{tests}`, and must not start "
+        "with `-`",
+        "a pattern that matches the empty string is refused",
+        "A timeout counts only on the `Failed test` line or the first non-blank line after it.",
+        "only for a first exit code from 1 to 123, and never for a Check that chains steps",
+    ),
+    "agents/code-reviewer.md": SAME_PART_023 + (
+        "the verdict is fail: write that finding, with its `Part:` line under it as step 6 says, and stop",
+        "In the review of one task, look at the task's last full record, the highest-numbered "
+        "`evidence/T<n>-<number>.txt` whose `Kind:` line says `full`.",
+        "A non-empty `Other edits:` line can be such a reason: the pass may have depended on another task's "
+        "unfinished edits.",
+        "In a review of the whole change never rely on a task's record, because a later task may have changed its "
+        "files: run a Check yourself where you need its result.",
+        "Any focused test may be run, with the command on your brief's `Run focused tests with:` line; with no such "
+        "line, run none.",
+        "The plan's `Focused command:` and a task's own count as the project's own commands only when you run them "
+        "with the command on your brief's `Run focused tests with:` line, which checks the test paths: never fill in "
+        "`{tests}` by hand. With no such line, as in a review of the whole change, run none.",
+        "Each finding that fails the review has its `Part:` line under it, at the left margin; in a report on the "
+        "whole change, the line names the task whose files the finding is in.",
+        "a record with no `Files:` line included, run the task's check command yourself",
+        "Read the code either way.",
+        "is a pass after a timeout rerun: read what timed out",
+        "`Exit: 0`", "`Files after:`", "do not run the Check again", "`## Check run again`",
+        "Any focused test may be run", "`First exit:`", "A fix that changed no file fails.", "cannot run",
+    ),
+    "agents/security-reviewer.md": SAME_PART_023 + (
+        "Each finding that fails the review has its `Part:` line under it, at the left margin; in a report on the "
+        "whole change, the line names the task whose files the finding is in.",
+    ),
+    "agents/qa-engineer.md": ("at checkpoints",
+        "If its `Exit:` line is not 0, or it has a `Files:` line and its `Files after:` line differs from it, the "
+        "verdict is fail: say so and stop.",
+        "The plan's `Focused command:` and a task's own are not yours to run: run none, and never fill in `{tests}` "
+        "by hand.",
+        "For a narrower run than the whole suite, run a task's `- Check:`.",
+    ),
+    "agents/judge.md": (OWN_023, EXACT_023,
+        "On a plan, read them against those same limits, and read the timeout rule, if the header has one. A plan "
+        "that breaks any of these does not hold, and the objection is blocking:",
+        "a focused template must take its test paths literally",
+        "a command that can fail for anything but a test (a coverage threshold, a lint step in the same script), or "
+        "a runner that stops at its first failure (`--bail`, `-x`, a fail-fast script), must have no timeout rule",
+        "a `Timed out:` pattern must be anchored to the runner's own wording, and `Passed total:` must match only the "
+        "runner's own total of passed tests",
+        "After a part has failed review twice you may be asked for its design.",
+        "which design, what to take out and what test proves it", "its `Failed part:` lines and the reports"),
+    **{f"agents/{name}.md": AGENT_STEPS_023 for name in BUILDERS_023},
+}
+# The rest of what 0.23.0 added to these files, so that no rule can go without a test failing.
+BUILDER_RULES_023 = (
+    "Run it, focused, and watch it fail.",
+    "Run it, focused, and watch it pass.",
+    "Run the task's full `Check`",
+    "With no `Run focused tests with:` line, or a path it refuses, use the full Check in steps 3 and 5 too.",
+    "runs in the worktree and records the real output and result in the run folder, in the order they happened.",
+    "In a run that starts by dependency the record's `Kind:` line says whether the run was focused or the full Check;",
+    "That record, a failing run followed by a passing full Check, is what proves the test came first;",
+    "Copy what the commands print into your report.",
+)
+BESIDE_RULES_023 = (
+    "Run every test with a command from your brief, not by hand.",
+    "**A full Check that fails beside other edits.** This is about step 6.",
+    "When the record's `Other edits:` line is not `{}`, other tasks had uncommitted changes while it ran.",
+    "Look for a cause in your own files first:",
+    "- Run only your own task's tests and Check",
+    "A task that changed nothing is committed with `--allow-empty`.",
+)
+RULES_023 = {
+    "standards/production.md": BUILDER_RULES_023 + BESIDE_RULES_023 + (
+        "The principal runs the full suite, by script, at a checkpoint and at the end of the run.",
+        "One commit per task, subject `T<n>: <title>`, made by the principal as soon as the task's Check passes "
+        "`check_run.py --task` and its reviews pass.",
+    ),
+    "standards/prototype.md": BUILDER_RULES_023 + BESIDE_RULES_023 + (
+        "made by the principal as soon as the task's Check passes `check_run.py --task`.",
+        "The full suite runs once, at the end of the run.",
+    ),
+    "standards/quick.md": BUILDER_RULES_023,
+    "standards/run-folder.md": (
+        "task list and what each task depends on",
+        "that says which goes first. Prefer tasks that share none.",
+        # the plan header
+        "The header is the text above the first line that starts `## `, and only it is read for the lines below. "
+        "`--plan` and `--seal` report a problem with them.",
+        "`Schedule: by dependency`, exactly once, makes the run start tasks by dependency.",
+        "`--seal` copies it to `decisions.md`, and that copy decides from then on, so an amendment can neither drop "
+        "nor add it.",
+        "A run sealed before 0.23.0 keeps the rules it was sealed under, amended or not, and its plan never gets a "
+        "`Schedule:` line.",
+        "In such a run two tasks that share a file must be ordered, and a task with more than 20 files gets a warning "
+        "on standard error that changes no exit code and does not send the plan back.",
+        "`Focused command:`, exactly once, is a command in backticks that holds `{tests}` once, as a word of its own "
+        "outside quotes, or `none (<why>)`.",
+        "A task may override it with a line of its own, `- Focused command:`, read like the trust boundary line.",
+        "`swd-test.py` puts the test paths, each quoted, in place of `{tests}`.",
+        "It is six lines, all or none, each a Python regular expression in backticks, matched with `re.search` one "
+        "line at a time; it needs a focused command in the header:",
+        "`Failed suite`, `Failed total` and `Passed total` have exactly one group.",
+        "When a plan should have the rule, and when not, is in the architect's instructions.",
+        # activity.md and --start
+        "`wave-done`, `start`, `checkpoint`, `resume`, `blocked`, `done`.",
+        "`wave-done` is for a run sealed before 0.23.0.",
+        "Every task has at least one `dispatch` or `start` line naming its id.",
+        "Give each line one task id and write an agent's name bare, with no punctuation attached: the cap counts from "
+        "these lines.",
+        "A `resume` line empties the count.",
+        "`<state>` is `failed`; else `due, <n> uncovered`; else, for a task with dependencies in a production run, "
+        "`covered by checkpoint-<NNN>`; else `not due`.",
+        "Refused, it prints every reason, one per line (the first two stop the check), appends nothing to "
+        "`activity.md` and exits 1: <T> is not in plan.md the plan is not sealed: no 'Plan checksum:' line in "
+        "decisions.md <T> is still being worked on:",
+        "<T> shares <file> with <O>, which is being built",
+        "<T> shares <file> with <O>, which has uncommitted changes",
+        "In place of the second line it can print the seal's own lines for a plan or staffing changed since it was "
+        "sealed.",
+        "`<why>` is `its ledger row is <status>`, `no '<D>:' commit since the base`, `uncommitted changes in <file>`, "
+        "`it is being built` or `it is not in plan.md`.",
+        "It also refuses when it cannot read what it decides from (`missing ledger.md` or a ledger line, "
+        "`activity.md: cannot be read` or `cannot be written`, git's history or status, and in an older run a task "
+        "with no wave number).",
+        "The design-decision reasons are under `## decisions.md`.",
+        "In a run sealed before 0.23.0 `--start` answers by waves, with these in place of the dependency line:",
+        "<T> is in wave <w>, and the last wave-<v> run of the test suite did not pass",
+        "<T> is in wave <w>, and there is no wave-<v> run",
+        "A production run that starts by dependency runs the plan's `Test command:` with `swd-test.py <run> "
+        "checkpoint` between tasks.",
+        # swd-test.py
+        "A refusal exits 2, prints one line per cause on standard error and records nothing:",
+        "no such file or folder in the worktree the plan is not sealed: no 'Plan checksum:' line in decisions.md",
+        "A run that starts by dependency also refuses a plan or staffing changed since the seal, with the seal's own "
+        "lines, so seal again right after a change to `staffing.md`.",
+        "`checkpoint` and `final` are the two labels refused while anything is being edited.",
+        "give the timeout rule instead. The focused template must take its paths literally.",
+        "check the runner's own help",
+        "Beside a timeout rule a focused template, the header's or a task's own, is held to a list of characters, so "
+        "it cannot chain steps or invert an exit code.",
+        "those for a task's own template naming it (`T1`);",
+        "plan.md: T1 'Focused command:' must be a command with {tests} in backticks, or 'none (<why>)'",
+        "swd-test.py <run> <T> the task's full Check",
+        "swd-test.py <run> <T> --focused <path> [<path>...] the focused template",
+        "swd-test.py <run> checkpoint the Test command, in a run that starts by dependency",
+        "swd-test.py <run> wave-<n> the Test command, in an older run",
+        "swd-test.py <run> final the Test command",
+        "Each timed-out suite then runs once, alone, with the header's template, and passes when it exits 0 with 1 or "
+        "more tests passed. All pass: the final exit is 0. Anything else leaves the first exit standing.",
+        # --task and the finished run
+        "each line starting `evidence: `:",
+        "The second ends `; it ran beside uncommitted changes of <ids> (<files>):",
+        "The last ends `; run it again once",
+        "counts only with a cause on record: the other edits it ran beside are gone, a real commit (one that changes "
+        "a file) of another task that already had one landed since, or, in an attended run only, the user's `Rerun "
+        "allowed:` line.",
+        "a failing run recorded before each builder task's first passing full Check, its last full Check passing, a "
+        "passing `final`, and:",
+        "keeps it until the evidence is written, any timeout reruns included",
+        # decisions.md
+        "It counts only as part of a seal block: on the line straight after a `Plan checksum:` line, or after the "
+        "`Staffing checksum:` line that follows one.",
+        "names the part of each finding that fails it (**Parts**, under `## Checker reports`).",
+        "Before it decides, `--start` reads the code and security reviews, a task's and the final ones, and for each "
+        "`Part:` line not collected before appends a line:",
+        "set its row to `todo`, then git -C <work> stash push -u -m \"swd <run name> T3\" -- <T3's changed files> git "
+        "-C <work> stash list --format=\"%H %gs\"",
+        # records
+        "When `swd-test.py` refuses a run it exits 2, records nothing and says why.",
+        "A record is `evidence/<label>-<n>.txt`. Headers are read only above the first line that is exactly `---`. An "
+        "older run's record has `Command:`, `Exit:` and `When:`. A run that starts by dependency adds, in this order: "
+        "Kind: full | focused | suite First exit:",
+        "Commit: <HEAD sha> Files: <fingerprint> Files after:",
+        "`Exit:` is the final result.",
+        "`First exit:` is there only when reruns were tried, with one `Rerun alone:` line per suite (`exit 0 but no "
+        "test ran` is a failure).",
+        "`Timeout rerun:` is on a failed Check or suite run whose plan has a timeout rule and got no rerun, saying "
+        "why.",
+        "`Files:` fingerprints the task's files, or for a suite run the tree;",
+        "`Other edits:` maps each uncommitted file of another task to its ids, leaving out the task's own files and "
+        "files no task owns.",
+        "A run passed when `Exit:` is 0 and `Files after:` equals `Files:`.",
+        "The last line is `exit <code>; recorded in evidence/<name>`, or after reruns:",
+        "Otherwise it runs it.",
+        "Part: T2, new: save and upload can overlap Part: T2, P1",
+        # commits
+        "One commit per task, in every mode, as soon as its Check passes `--task` (and, in production, its reviews).",
+        "A `W<n>: <summary>` commit is only for a run from before 0.23.0, where it changes only files owned by the "
+        "tasks it covers. A run that starts by dependency refuses it:",
+    ),
+    "agents/architect.md": (
+        "give the timeout rule instead",
+        "check the runner's own help",
+        "so no quotes and no `2>&1`",
+        "above 20 files `--plan` warns",
+        "It shows how deep a task sits in the dependencies and holds nothing back.",
+        "A task starts when the tasks it depends on are committed, no task being worked on shares a file with it, and "
+        "the cap has room.",
+        "that says which goes first. Still prefer tasks that share none.",
+        "A run sealed before 0.23.0 keeps its wave rules, amended or not: its plan never gets a `Schedule:` line.",
+        "Never put a file in two tasks unless one depends on the other through `Depends`.",
+    ),
+}
+# S21: older wording, gone from every file this task owns.
+OWNED_023 = tuple(NEEDLES_023)
+GONE_023 = (
+    "During a wave", "when the wave ends", "between waves", "One commit per wave", "test suite for a wave",
+    "alone in wave 1", "two tasks of the same wave", "two tasks of one wave", "tasks and waves",
+    "should be anchored", "commands too; for them, test paths stand in place", "two tasks each wait for the other",
+    "usually in the last wave", "Wave 1 runs first", "task list in waves", "Tasks in the same wave run",
+)
+
+
+class FasterRuns023Test(unittest.TestCase):
+    def assertIn(self, needle, text, msg=None):
+        self.assertTrue(needle in text, msg or f"missing: {needle[:120]!r}")
+
+    def test_each_file_says_its_statements(self):
+        for path, needles in [*NEEDLES_023.items(), *RULES_023.items()]:
+            text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+            for needle in needles:
+                with self.subTest(file=path, needle=needle[:60]):
+                    self.assertIn(needle, text)
+
+    def test_older_wording_is_gone(self):
+        for path in OWNED_023:
+            text = " ".join((ROOT / path).read_text(encoding="utf-8").split())
+            for needle in GONE_023:
+                with self.subTest(file=path, absent=needle):
+                    self.assertNotIn(needle, text)
+
+    def test_quick_does_not_forbid_the_test_command_it_asks_for(self):
+        # No brief has a command for the plan's Test command, which the quick builder runs.
+        text = " ".join((ROOT / "standards/quick.md").read_text(encoding="utf-8").split())
+        self.assertNotIn("Run every test with a command from your brief", text)
+
+    def test_the_examples_in_the_run_folder_standard_are_accepted(self):
+        import sys
+        import tempfile
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import check_run
+        import run_evidence
+        text = (ROOT / "standards" / "run-folder.md").read_text(encoding="utf-8")
+        part = text[text.index("## plan.md\n"):text.index("## ledger.md\n")]
+        example = part.split("```markdown\n", 1)[1].split("\n```", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "plan.md").write_text(example, encoding="utf-8")
+            self.assertEqual(check_run.schedule_problems(Path(tmp)), [])
+        rules, problems = run_evidence.plan_rules(example)
+        self.assertEqual((problems, rules["focused"] is not None), ([], True))
+        # The timeout rule shown, with a header that may hold it, reads a Jest timeout and nothing else.
+        rule = part.split("    Focused command: `npx jest", 1)[1].split("\n\n", 1)[0]
+        lines = ["Focused command: `npx jest" + rule.split("\n", 1)[0]] + [
+            line.strip() for line in rule.split("\n")[1:]]
+        rules, problems = run_evidence.plan_rules("\n".join(lines) + "\n")
+        self.assertEqual(problems, [])
+        head = "FAIL a.test.js\n  \u25cf suite \u203a slow\n\n"
+        tail = "\n\nTests:       1 failed, 2 passed, 3 total\n"
+        timeout = '    thrown: "Exceeded timeout of 5000 ms for a test.'
+        self.assertEqual(run_evidence.timed_out_suites("npm test", head + timeout + tail, rules["timeout"]),
+                         (["a.test.js"], None))
+        asserted = "    expect(received).toBe(expected)\n\n" + timeout
+        self.assertEqual(run_evidence.timed_out_suites("npm test", head + asserted + tail, rules["timeout"])[0], [])
 
 
 if __name__ == "__main__":

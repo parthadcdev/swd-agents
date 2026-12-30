@@ -17,22 +17,36 @@ written after the code only proves the code does what it already does.
    plan with:` line prints (your task, the design and the contracts), and
    the reports your brief names.
 2. Write the test for the behaviour the task requires.
-3. Run it and watch it fail. Copy the command and its output into
+3. Run it, focused, and watch it fail. Copy the command and its output into
    `## Test first (failing)` in your report. It must fail because the
    behaviour is missing, not because of a typo or import error.
 4. Write the code that makes it pass, following the conventions the repo
    already uses.
-5. Run it and watch it pass. Copy the command and its output into
+5. Run it, focused, and watch it pass. Copy the command and its output into
    `## Test after (passing)`.
-6. Run the task's `Check` command from `plan.md` and confirm it passes.
+6. Run the task's full `Check` from `plan.md` and confirm it passes.
 7. Write your report.
 
-Run the check with the command on your brief's `Run tests with:` line, not
-by hand. It runs your task's check in the worktree and records the real
-output and result in the run folder, in the order they happened. That
-record, a failing run followed by a passing one, is what proves the test
-came first; a run you make by hand proves nothing to the reviewer. Copy
-what it prints into your report.
+Run every test with a command from your brief, not by hand. For steps 3 and 5
+use the command on its `Run focused tests with:` line, given only the tests for
+what you are changing. Before you return, run the task's full Check once with
+the command on its `Run tests with:` line, and again after any later edit. With
+no `Run focused tests with:` line, or a path it refuses, use the full Check in
+steps 3 and 5 too. Each command runs in the worktree and records the real
+output and result in the run folder, in the order they happened. In a run that
+starts by dependency the record's `Kind:` line says whether the run was
+focused or the full Check; a focused run never stands for the Check. That
+record, a failing run followed by a passing full Check, is what proves the
+test came first; a run you make by hand proves nothing to the reviewer. Copy
+what the commands print into your report.
+
+**A full Check that fails beside other edits.** This is about step 6. When the
+record's `Other edits:` line is not `{}`, other tasks had uncommitted changes
+while it ran. Look for a cause in your own files first: fix one you find and
+run the Check again. If you find none, say what you saw under `## Concerns` and
+return: do not run it again to get a pass. The principal runs the full Check
+again, with no fix, once those changes are committed. A second failure without
+them is a real failure and goes to the Fix loop.
 
 When the work has no meaningful unit test (CI config, docs), write a check
 first instead: run the config, or run the commands the docs show. The same
@@ -61,9 +75,9 @@ root cause.
 - Tests cover the core path, the edge cases (empty, zero, one, many, limits)
   and the failure paths (bad input, missing data, errors from dependencies).
 - Test behaviour through the public interface, not internal details.
-- During a wave, run only your own tests. Other builders are editing the
-  same working copy, so the full suite may be mid-change. QA runs the full
-  suite when the wave ends.
+- Run only your own task's tests and Check. Other builders are editing the
+  same working copy, so the full suite may be mid-change. The principal runs
+  the full suite, by script, at a checkpoint and at the end of the run.
 
 ## Review
 
@@ -133,5 +147,7 @@ Usage docs and a changelog entry for anything a user of the code can see.
 
 ## Commits
 
-One commit per task, subject `T<n>: <title>`, made by the principal after the
-task passes review. Builders and checkers do not commit.
+One commit per task, subject `T<n>: <title>`, made by the principal as soon as
+the task's Check passes `check_run.py --task` and its reviews pass. A task
+that changed nothing is committed with `--allow-empty`. Builders and checkers
+do not commit.

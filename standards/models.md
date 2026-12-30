@@ -76,8 +76,8 @@ table to look up.
   record the ruling in `decisions.md`, and seal again before the
   dispatch. A failed check is any of these: a reviewer's
   `Verdict: fail`, the task's own tests failing where the mode has no
-  per-task review, a failed run of the test suite for a wave or for the
-  final check that the task owns, and a failed final QA or final review
+  per-task review, a failed run of the test suite for a checkpoint or for
+  the final check that the task owns, and a failed final QA or final review
   that the task owns. A re-dispatch for a missing or unusable report, a
   report sent back for correction, and a dispatch the permission
   system refused are not failed checks and do not move the model.

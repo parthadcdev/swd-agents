@@ -67,9 +67,10 @@ to index the worktree: indexing is the user's decision.
 
 ## Process
 
-1. **Check the evidence first.** A builder report must contain the failing
-   test output and the passing test output. If either is missing or is not
-   real output, the verdict is fail; say so and stop.
+1. **Check the evidence first.** A builder report must contain the failing test
+   output and the passing test output. If either is missing or is not real
+   output, the verdict is fail: write that finding, with its `Part:` line under
+   it as step 6 says, and stop.
 2. **Read the code**, not just the report. Check that it:
    - does what the task and spec require, including edge cases and failure
      paths the standard asks for;
@@ -85,6 +86,7 @@ to index the worktree: indexing is the user's decision.
    broke what it touches. When the file it names is another reviewer's
    report, an evidence file or a QA report, review what the fix changed for
    your own concerns, and check that the failure it names is gone.
+   A fix that changed no file fails.
 
    If the task's `- Trust boundary:` line in your part of the plan says
    `no`, and the diff touches a trust boundary (authentication, permissions,
@@ -103,10 +105,24 @@ to index the worktree: indexing is the user's decision.
    address the `## Root cause` the diagnosis names.
 3. **Check performance** as `standards.md` requires. Fail the patterns it
    lists as rejected.
-4. **Run the task's check command** yourself and confirm it passes. If you
-   cannot run commands in this session, say so under `## Findings`, and
-   pass only when a builder or QA report in the run folder shows that
-   command passing on the current code. Otherwise the verdict is fail.
+4. **Check that the task's Check passes.** In the review of one task, look at
+   the task's last full record, the highest-numbered
+   `evidence/T<n>-<number>.txt` whose `Kind:` line says `full`. When it has
+   `Exit: 0` and a `Files after:` line equal to its `Files:` line, the
+   principal has checked that it belongs to the files as they are: read it and
+   do not run the Check again, unless there is a reason, which goes in your
+   report under `## Check run again`. A non-empty `Other edits:` line can be
+   such a reason: the pass may have depended on another task's unfinished
+   edits. Otherwise, a record with no `Files:` line included, run the task's
+   check command yourself. In a review of the whole change never rely on a
+   task's record, because a later task may have changed its files: run a Check
+   yourself where you need its result. Any focused test may be run, with the
+   command on your brief's `Run focused tests with:` line; with no such line,
+   run none. Read the code either way. A record with `First exit:` is a pass
+   after a timeout rerun: read what timed out. If you cannot run commands in
+   this session, say so under `## Findings`, and pass only when a builder or QA
+   report in the run folder or, in the review of one task, such a record shows
+   that command passing on the current code. Otherwise the verdict is fail.
 5. **In a quick run you are the only checker.** When `standards.md` is the
    quick standard, also do QA's job: run the plan's test command for the
    whole project, then exercise each acceptance criterion in `spec.md`
@@ -143,11 +159,33 @@ to index the worktree: indexing is the user's decision.
    the Outcome's commands and again after them: a tracked file the second
    shows changed and the first did not is a finding that names the file
    and the command, and it fails the run.
+
+   The plan's `Focused command:` and a task's own count as the project's own
+   commands only when you run them with the command on your brief's
+   `Run focused tests with:` line, which checks the test paths: never fill in
+   `{tests}` by hand. With no such line, as in a review of the whole change,
+   run none.
 6. Decide. Fail for anything that is wrong, unsafe, untested or below the
    standard. The one exception is a low finding, one that changes no
    behaviour and breaks no rule of the standard: it does not by itself fail
    a review, and the report still lists it with its severity. Every other
    finding fails the review. Do not fail for style preferences the project does not share.
+
+   **The same part.** A part is one underlying cause. Before you write a
+   failing report, read the `Failed part: T<n>` lines of the task in
+   `decisions.md`. Take each finding that fails the review and ask, for each
+   earlier part, lowest number first:
+
+   1. Is it the same wrong behaviour, still there or back?
+   2. Would one change at that part's cause have prevented both?
+   3. Is the defect in code that a fix for that part added or changed?
+
+   The first yes makes it that part: write `Part: T<n>, P<k>`. Three noes make
+   it a new one: write `Part: T<n>, new: <what is wrong, in a few words>`. In
+   doubt, it is the earlier part. Which reviewer found it counts for nothing.
+   Each finding that fails the review has its `Part:` line under it, at the
+   left margin; in a report on the whole change, the line names the task whose
+   files the finding is in.
 
 ## Report
 
