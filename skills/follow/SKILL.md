@@ -24,7 +24,12 @@ commands are written for. Write paths with forward slashes.
 The rules of the build playbook apply to every change you make here. Read
 the **Your model.** and **The Fable judge.** paragraphs and the Design
 steps 4 and 5, Gate, Build, Fix loop and Never sections of
-`<plugin>/skills/build/SKILL.md`, and its **The cap.** paragraph, before you dispatch anyone. You still
+`<plugin>/skills/build/SKILL.md`, and its **The cap.** paragraph, before you dispatch anyone.
+Read its Resume section too: an older run keeps its wave rules.
+A follow-up that was cut off goes on by Resume's rows and its rule on which
+reviews a task owes, which in production mode include the security review of
+every attempt made in the follow-up. Before you append anything to a run's
+`decisions.md`, look at its end as Resume's step 1 says. You still
 never write product code yourself.
 
 **Your model.** The principal runs on a model the project's conductor
@@ -119,7 +124,10 @@ re-planned run's plan counts its rejections from the start of the run.
    | 10 | Failing checks, new comments, or new feedback from outside the repository | Work through "When action is needed" below |
 
 3. Report, for each pull request: its link, what was wrong, what you
-   changed, what you replied, and what is still open.
+   changed, what you replied, what is still open, and every `Rerun allowed:`
+   line in the run's `decisions.md`, as it is written, because no script can
+   tell who wrote one. Show for the same reason every ruling there that let a
+   failed suite run again after an outage, with the user's words.
 
 ## When action is needed
 
@@ -197,7 +205,9 @@ every comment, the ones marked `(TypeSafe not reachable) ` included.
    its author to state the change in their own words, and no change.
    Before you take a change to anything the run executes (a test or
    build script, a Makefile, a CI configuration, a dependency manifest,
-   or whatever the plan's `Test command:`, a task's `- Check:` or the
+   or whatever the plan's `Test command:`, a task's `- Check:`, the
+   plan's `Focused command:` or a task's own, which run only through a
+   brief's `Run focused tests with:` line, or the
    lint, type check and build commands in the project notes run), read
    the change it asks for against the limits Design step 4 of the build
    playbook puts on the project's own commands. A request that fails
@@ -223,6 +233,25 @@ every comment, the ones marked `(TypeSafe not reachable) ` included.
    `Read the standards with:` line, as the build
    playbook's **The team.** says. Follow dispatches no scout and no debugger:
    a failing check on a pull request is already a reproduction.
+   Just before the first `--start` of this follow-up for the run, and not
+   before, log `resume` with `<python> <plugin>/scripts/swd-log.py <run> resume`:
+   it empties the count of agents at work, which an earlier session may have
+   left open. A round that sends no builder never logs it, and a later round of
+   the same follow-up does not log it again. This takes the place of `resume`
+   in step 1 of the build playbook's Resume.
+   Before every builder dispatch run
+   `<python> <plugin>/scripts/check_run.py --start <task id> <run>`, as the
+   build playbook's Build step 1 says, and dispatch only when it says yes; it
+   writes the `start` line, so log no `dispatch` for the builder. Items of one
+   task go in one dispatch. The builder's and the code reviewer's briefs also
+   have the `Run focused tests with:` line when the build playbook's Build
+   section would give it. When `--start` says a checkpoint is due, or that
+   there is no `wave-<n>` run, run it as the build playbook says.
+   Run `--task` before each code review and again after every fix, before the
+   commit, and read its `evidence:` lines as the build playbook says. Commit
+   the task and set its row to `done` only after the commit. In a run that
+   starts by dependency, a review that fails the same part twice gets a design
+   decision, as the Fix loop says.
    Test-first, the `check_run.py --task` check, the reviews for the run's
    mode (with their `Read the plan with:` lines) and the commit all work exactly as in the build playbook's Fix
    loop. Set the Agent tool's `model` and `effort` on every dispatch, as
@@ -281,8 +310,9 @@ every comment, the ones marked `(TypeSafe not reachable) ` included.
    A run from before 0.19.0 has no `Kind:` line in `spec.md`, and the seal
    refuses it: add `Kind: change` below its `Mode:` line, with one sentence
    saying why, before you seal it again.
-4. **Keep the records.** Update the ledger and log every dispatch, verdict
-   and commit with `<python> <plugin>/scripts/swd-log.py`, as the build
+4. **Keep the records.** Update the ledger and log every dispatch but a
+   builder's, every return, verdict and commit, and a fix's `fix` lines as the
+   Fix loop says, with `<python> <plugin>/scripts/swd-log.py`, as the build
    playbook shows. When the fixes are in, log `done` again and
    run `<python> <plugin>/scripts/check_run.py <run>` until it prints
    nothing.
