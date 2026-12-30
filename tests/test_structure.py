@@ -1100,13 +1100,13 @@ class StructureTest(unittest.TestCase):
             with self.subTest(file=name, absent="claude plugin disable"):
                 self.assertNotIn("claude plugin disable", text)
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        with self.subTest(file="plugin.json", version="0.22.0"):
-            self.assertEqual(manifest["version"], "0.22.0")
+        with self.subTest(file="plugin.json", version="0.23.0"):
+            self.assertEqual(manifest["version"], "0.23.0")
         first = next(
             line for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines() if line.startswith("## ")
         )
-        with self.subTest(file="CHANGELOG.md", first="## 0.22.0"):
-            self.assertEqual(first, "## 0.22.0")
+        with self.subTest(file="CHANGELOG.md", first="## 0.23.0"):
+            self.assertEqual(first, "## 0.23.0")
 
     def test_files_outside_the_hook_agree_with_0_8_3(self):
         # The final review found the pilot, the on and off skills and the docs still stating the
@@ -2381,7 +2381,7 @@ class RoleSliceTest(unittest.TestCase):
         with self.subTest(file="CHANGELOG.md 0.13.0", needle="no permission rule"):
             self.assertIn("No permission rule is added", entry)
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.22.0")
+        self.assertEqual(manifest["version"], "0.23.0")
 
 
 # 0.14.0 (C3, C4): a run keeps to the cap, and the test lock keeps one suite at a time.
@@ -2805,7 +2805,7 @@ class CodeGraphDocsTest(unittest.TestCase):
                 self.assertIn(f"`{sub}`", entry)
         self.assertIn(CG_NAMES, entry)
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.22.0")
+        self.assertEqual(manifest["version"], "0.23.0")
 
     def test_s10_setup_step_5(self):
         self.assertIn(CG_S10, words("skills", "setup", "SKILL.md"))
@@ -3019,7 +3019,7 @@ class TokenDietDocsTest(unittest.TestCase):
         with self.subTest(file="README.md", needle="team row"):
             self.assertIn(DIET_TEAM_ROW, (ROOT / "README.md").read_text(encoding="utf-8"))
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.22.0")
+        self.assertEqual(manifest["version"], "0.23.0")
 
 
 # 0.18.0 (T2): the scout path, and what the README and the changelog say about parts A, B and C.
@@ -3153,6 +3153,8 @@ class ScoutPath018Test(unittest.TestCase):
         readme = words("README.md")
         # 0.22.0: the live README no longer names one Opus for a queue run; the dated entry keeps it.
         live = tuple(n.replace("started on Opus 5.5", "started on a model other than Fable 5.2") for n in DOC_018)
+        # 0.23.0: the live README names a checkpoint where the dated entry names a wave.
+        live = tuple(n.replace("run of a wave or of the final", "run of a checkpoint or of the final") for n in live)
         for name, text, needles in (("README.md", readme, live), ("CHANGELOG.md 0.18.0", entry, DOC_018)):
             for needle in needles:
                 with self.subTest(file=name, needle=needle[:50]):
@@ -4467,7 +4469,7 @@ class ConductorDefault020Test(unittest.TestCase):
 
     def test_the_0_20_0_entry_and_version(self):
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.22.0")
+        self.assertEqual(manifest["version"], "0.23.0")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertEqual(changelog.count("## 0.20.0"), 1)
         self.assertLess(changelog.index("## 0.21.0"), changelog.index("## 0.20.0"))
@@ -4721,9 +4723,9 @@ class DesignReference021Test(unittest.TestCase):
             with self.subTest(absent=needle):
                 self.assertNotIn(needle, entry)
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.22.0")
+        self.assertEqual(manifest["version"], "0.23.0")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.22.0\n"))
+        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.23.0\n"))
         self.assertLess(changelog.index("## 0.21.1"), changelog.index("## 0.21.0"))
         self.assertEqual(changelog.count("## 0.21.0"), 1)
         lines = changelog.splitlines()
@@ -4794,7 +4796,7 @@ class DesignReferenceFindings0211Test(unittest.TestCase):
         raw = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## 0.21.1\n", 1)[1].split("\n## ", 1)[0]
         self.assertTrue(all(len(line) <= 79 for line in raw.splitlines()))
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.22.0")
+        self.assertEqual(manifest["version"], "0.23.0")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertEqual(changelog.count("## 0.21.1"), 1)
 
@@ -4904,7 +4906,7 @@ class Opus56Release022Test(unittest.TestCase):
         entry = changelog_entry("0.22.0")
         self.assertAll("CHANGELOG.md 0.22.0", entry, ENTRY_022)
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.22.0")
+        self.assertEqual(manifest["version"], "0.23.0")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertEqual(changelog.count("## 0.22.0"), 1)
         self.assertLess(changelog.index("## 0.22.0"), changelog.index("## 0.21.1"))
@@ -6052,6 +6054,72 @@ class Playbooks023Test(unittest.TestCase):
             for needle in GONE_PLAYBOOKS_023:
                 with self.subTest(file=name, absent=needle):
                     self.assertTrue(needle not in text, f"still there: {needle!r}")
+
+
+# 0.23.0 (T10): what the README and the changelog say of starting by dependency, and what neither says any more.
+README_023 = (
+    "A task starts when the tasks it depends on are committed, no task being worked on shares a file with it, and "
+    "the cap has room.",
+    "one more than the highest wave among the tasks a task depends on, 1 with none",
+    "`check_run.py --start T<n> <run>`",
+    "once it could have run (nothing is being edited) or once 3 task commits are uncovered",
+    "a focused run never counts as the full Check",
+    "reruns alone only the suites that timed out",
+    "no fix goes out until a design decision is recorded",
+    "A run sealed before 0.23.0 keeps its wave rules",
+    "`echo {tests}`",
+    "`Finding 1: Part:`",
+    "is an estimate until it is measured",
+    "Such a run has no focused runs and no timeout reruns, and `--task` prints no `evidence:` lines for it.",
+    "The exact rules and most of the refusals are in `standards/run-folder.md`.",
+)
+ENTRY_023 = (
+    "`check_run.py --start`", "`start.lock`", "`Schedule: by dependency`", "`Focused command:`",
+    "10,000 characters", "`swd-log.py` refuses `start`",
+    "holds only in runs that start by dependency", "holds a task only for a missing design decision",
+    "is a playbook rule", "A run sealed before 0.23.0 keeps its wave rules and still resumes",
+    "`echo {tests}`", "coverage threshold", "`Finding 1: Part:`", "`decisions.md`",
+    "This release measured no saving", "is an estimate until it is measured", "No permission rule is added.",
+    "or, in production, a checkpoint that is due while nothing is being edited, or that is due with 3 or more task commits uncovered",
+    "for the last checkpoint, if any ran, to have passed. In production it also checks",
+    "production mode runs the suite between tasks as `swd-test.py <run> checkpoint`",
+    "a `Worktree:` folder that is not the top of a git work tree with the run's branch checked out",
+    "does not refuse a `Worktree:` folder that is a copy or a clone",
+    "Most of these lines are in `standards/run-folder.md`",
+    "Such a run has no focused runs and no timeout reruns, its evidence records are as before, and `--task` prints "
+    "no `evidence:` lines for it.",
+    "most rated low, one medium and some not rated", "`.swd/findings.md`",
+)
+GONE_README_023 = ("full suite after every wave", "test run of a wave", "at three points", "every refusal")
+GONE_ENTRY_023 = ("past its bound", "the run's git work tree", "Every line is in", "nearly all rated low",
+                  "and for passing checkpoints")
+
+
+class Release023Test(unittest.TestCase):
+    def test_the_readme(self):
+        readme = words("README.md")
+        for needle in README_023:
+            with self.subTest(needle=needle[:50]):
+                self.assertTrue(needle in readme, f"missing: {needle!r}")
+        for needle in GONE_README_023:
+            with self.subTest(absent=needle):
+                self.assertFalse(needle in readme, f"still there: {needle!r}")
+
+    def test_the_changelog_entry_and_the_version(self):
+        entry = changelog_entry("0.23.0")
+        for needle in ENTRY_023:
+            with self.subTest(needle=needle[:50]):
+                self.assertTrue(needle in entry, f"missing: {needle!r}")
+        for needle in GONE_ENTRY_023:
+            with self.subTest(absent=needle):
+                self.assertFalse(needle in entry, f"still there: {needle!r}")
+        manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "0.23.0")
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(changelog.count("## 0.23.0\n"), 1)
+        for line in changelog.split("\n## 0.23.0\n", 1)[1].split("\n## ", 1)[0].splitlines():
+            with self.subTest(wide=line[:40]):
+                self.assertLessEqual(len(line), 79)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,116 @@
 # Changelog
 
+## 0.23.0
+
+Changes meant to make runs finish sooner, with the same checks: tasks start
+by dependency, builders run focused tests, timed-out suites are rerun alone,
+and a part that fails review twice gets a design decision before the next
+fix.
+
+Starting tasks
+
+- A task starts when the tasks it depends on are committed, no task being
+  worked on shares a file with it, and the cap has room. A wave number now
+  only shows how deep a task sits. A new plan needs `Schedule: by dependency`
+  and a `Focused command:` line above its first `## ` heading; `--plan` and
+  `--seal` refuse it without them.
+- Two tasks may share a file only when one depends on the other. `--plan`
+  warns, without refusing, about a task with more than 20 files.
+- Each task is committed as `T<n>: <title>`, in prototype mode too. A `W<n>:`
+  commit is refused in a run that starts by dependency.
+- `check_run.py --start` is new. It runs as
+  `check_run.py --start T<n> <run>` before every builder dispatch and writes
+  the `start` line of `activity.md`; `swd-log.py` refuses `start`. It holds a
+  lock, `start.lock`, so two calls cannot both say yes.
+- `--start` refuses, saying why: a second call while one is working, or a
+  `start.lock` it cannot lock; a task not in the plan, or a plan not sealed or
+  changed since; a `ledger.md`, `spec.md`, `decisions.md` (and, by
+  dependency, `activity.md`) it cannot read strictly; a `Worktree:` folder
+  that is not the top of a git work tree with the run's branch checked out, or
+  whose git history or status it cannot read; a task still being worked on; a
+  dependency not committed; a shared file; a full cap; for a first start, a
+  Check waiting to run again or, in production, a checkpoint that is due while
+  nothing is being edited, or that is due with 3 or more task commits
+  uncovered; and the failed-part cases below. Most of these lines are in
+  `standards/run-folder.md`.
+- The finished-run check asks a run that starts by dependency for a `start`
+  line for every attempt, and for the last checkpoint, if any ran, to have
+  passed. In production it also checks what each task's first `start` line
+  says of checkpoints.
+
+Tests
+
+- `swd-test.py <run> T<n> --focused <paths>` runs the plan's focused command
+  on chosen tests. Paths are checked and quoted. Evidence records say
+  `full`, `focused` or `suite` and which files they ran on.
+- `--task` now reports, on lines that start `evidence:`, a missing or failed
+  full Check, files changed since it ran, and a failure followed by a pass on
+  the same files with no cause on record. `Rerun allowed:` records your word
+  that something like an outage caused it; a queue run ignores the line.
+- A plan may give a timeout rule of six lines. When every failure is a
+  timeout, the script reruns those suites alone and the result passes only if
+  all pass. It reruns nothing after a first exit code outside 1 to 123. With
+  the rule, a focused template is held to a list of characters and
+  `Timed out:` may not match the empty string.
+- In a run that starts by dependency, production mode runs the suite between
+  tasks as `swd-test.py <run> checkpoint`. In every mode of such a run,
+  `checkpoint` and `final` are refused while anything is being edited, and any
+  test run is refused when the plan is not the sealed one. A Check that failed
+  beside another task's uncommitted changes is run again once they are gone.
+- A code reviewer does not repeat a full Check recorded for unchanged files,
+  in the review of one task, unless it says why.
+
+Design check
+
+- A failing review names a `Part:` for each finding that fails it. `--start`
+  copies them to `decisions.md` as `Failed part:` lines. After the second
+  failed review on one part it refuses the next fix until a `Design decision:`
+  line is there. A principal that is not on Fable 5.2 needs the Fable judge's
+  ruling first, or a line saying the judge could not be reached.
+- It refuses a review it cannot read for certain, including a failing report
+  with any line longer than 10,000 characters, whatever that line says.
+- This earlier check holds only in runs that start by dependency. The script
+  holds a task only for a missing design decision (or one not yet judged, or a
+  report it refuses). Re-planning when the part fails again after its decision
+  is a playbook rule that no script checks. Three fixes, then re-plan, holds
+  as before.
+
+Also
+
+- Resume works out, for each reviewer, what review a task still owes.
+- The dashboard of a run that starts by dependency says what a wave means.
+- A run sealed before 0.23.0 keeps its wave rules and still resumes:
+  `--start` answers by waves and the suite between waves stays `wave-<n>`.
+  Such a run has no focused runs and no timeout reruns, its evidence records
+  are as before, and `--task` prints no `evidence:` lines for it.
+- Run `/swd:setup` again after updating. No permission rule is added.
+
+Known limits
+
+- A loose `Timed out:` or `Passed total:` pattern, and a template such as
+  `echo {tests}`, are refused by the reading of the plan (the principal's and,
+  off Fable 5.2, the judge's), not by a script.
+- There is no timeout rule for a fail-fast runner or a command with a coverage
+  threshold or lint step, and no script can tell that a command is one.
+- A mention such as `Finding 1: Part:` is not a `Part:` line.
+- `--start` does not refuse a `Worktree:` folder that is a copy or a clone
+  with the run's branch checked out. It then reads git status there and misses
+  uncommitted edits in the real worktree.
+- A file whose name git quotes (non-ASCII or special characters) is matched to
+  no task.
+- A hand-written `Plan checksum:` line before the first seal lets a plan with
+  no `Schedule:` line seal under the wave rules.
+- The run that built this release left these three and other findings open,
+  most rated low, one medium and some not rated. A run's findings go to
+  `.swd/findings.md` in the project that ran, which is not in this repository.
+
+Savings
+
+- This release measured no saving. The figures that prompted it (an 18-minute
+  Check run five times, three failed reviews on one part, in one project's
+  latest run on 0.22.0) are the user's own measurement. What 0.23.0 saves is
+  an estimate until it is measured.
+
 ## 0.22.0
 
 - Opus 5.6 can conduct swd runs beside Opus 5.5. With nothing stored, and

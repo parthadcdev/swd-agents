@@ -178,6 +178,10 @@ names, and a run executes its own tests. So the rules keep an agent
 that follows the playbooks from running the setup or queue script, but
 they do not stop one that sets out to get round them.
 
+A focused run, and the rerun of a timed-out suite, fill the plan's focused
+command with test paths that the runner checks and quotes; the command
+around them is whatever the plan says.
+
 Deny and ask rules hold in every permission mode, a mode that skips
 permission checks included, except that a mod you installed can
 approve a call they would stop when no managed settings or Team or
@@ -417,7 +421,7 @@ Finish: pr. Comments set aside there are triaged again by `/swd:follow`.
 | Code reviewer | Checks | Correctness, quality, performance |
 | Security reviewer | Checks | Security of the change |
 | QA engineer | Checks | Full test suite, the acceptance criteria and the plan's outcome |
-| Judge | Checks | On Fable 5.2, a verdict on the plan and on disputed or trust-boundary rulings, when the principal conducts on Opus 5.6 or Opus 5.5 |
+| Judge | Checks | On Fable 5.2, a verdict on the plan, on disputed or trust-boundary rulings and on a design decision, when the principal conducts on Opus 5.6 or Opus 5.5 |
 
 Builders work test first and own the files the plan gives them. Checkers
 report findings and never edit code. A run uses only the roles its plan
@@ -569,8 +573,8 @@ answers reviews again, and only the fix, except that the security reviewer
 also reviews a fix that changes a file at a trust boundary, and the other
 reviewer a fix the principal judges larger than the finding.
 The security reviewer also reviews every fix to a task marked `yes`. A fix
-no reviewer asked for, one that answers a failed test run of a wave or of
-the final check or a failed final QA, is reviewed by the code reviewer,
+no reviewer asked for, one that answers a failed test run of a checkpoint
+or of the final check or a failed final QA, is reviewed by the code reviewer,
 and by the security reviewer too when its task is marked `yes` or it
 changes a file at a trust boundary. In a build run, once the final
 security review has passed, the security reviewer reviews every later fix
@@ -631,9 +635,10 @@ is small. A medium or higher finding on a pass is ruled on as before.
   `claude --model <name>`; resuming this session keeps swd mode on.
 - **The Fable judge.** When the principal conducts on Opus 5.6 or
   Opus 5.5, it asks a Fable 5.2 subagent, the judge (`swd:judge`), for a
-  verdict at three points: the plan, before the seal and after each amendment; a
+  verdict at four points: the plan, before the seal and after each amendment; a
   ruling that touches a trust boundary (permissions, secrets, or input
-  that reaches a shell); and a ruling a builder or a checker disputes.
+  that reaches a shell); a ruling a builder or a checker disputes; and the
+  design decision on a part that has failed review twice (see How a run works).
   Its brief holds the question, never the principal's answer; it reads
   the run folder, runs nothing, and writes `reports/judge-<n>.md`; on a plan
   it reads the plan, not the codebase (see The team). The
@@ -654,6 +659,9 @@ is small. A medium or higher finding on a pass is ruled on as before.
   check is a reminder, not proof: it reads only lines the
   principal writes, so it cannot show that the judge was dispatched.
   On Fable 5.2 there is no judge.
+  The design decision on a part that failed review twice is the exception to
+  stopping: when the judge cannot be reached for it, the principal decides, in
+  every run, a queue run included.
 - `/swd:queue` starts every run with the model the project's conductor
   setting gives: `--model opus`, or `--model fable` under `fable`, and
   prints it before each run. By default it starts on the Opus that
@@ -710,7 +718,74 @@ it at the approval gate.
   passed, and, in production mode, every change `/swd:follow` makes for a
   pull request item, and every fix to it, whatever its mark; the whole
   change reviewed for security unless the plan's one task was `yes` and was
-  security-reviewed; full suite after every wave.
+  security-reviewed; full suite at checkpoints between tasks and at the end.
+
+## How a run works
+
+**Starting tasks.** A task starts when the tasks it depends on are
+committed, no task being worked on shares a file with it, and the cap has
+room. Before every builder dispatch, fixes and resumed tasks included, the
+principal runs `check_run.py --start T<n> <run>`. It says yes, and writes the
+`start` line of the timeline itself, or it lists why not. Two tasks may name
+the same file only when one depends on the other. A task's wave number is one
+more than the highest wave among the tasks a task depends on, 1 with none: it
+shows how deep the task sits and holds nothing back. Each task is committed on
+its own, in every mode.
+
+**Checkpoints.** In production the plan's test command also runs between
+tasks. One is due when a task not yet committed has all its dependencies
+committed and at least one of them is not covered by a passing checkpoint, or
+when the last one failed and a commit has landed since. A due checkpoint holds
+new tasks only once it could have run (nothing is being edited) or once 3 task
+commits are uncovered. After a failed one the principal starts only its fix,
+or a task a re-plan adds to repair it, and runs it again after that commit.
+The final run of the suite stays in every mode.
+
+**Tests.** A builder runs only the tests for what it is changing while it
+works, then the task's full Check before it returns. The plan's
+`Focused command:` line says how chosen tests are run, or `none (<why>)`. The
+evidence records which run was which, and a focused run never counts as the
+full Check. In the review of one task the code reviewer does not run a passing
+Check again on unchanged files unless its report says why.
+
+**Parallel Checks and timeouts.** A Check runs in parallel by default. When
+the plan gives a timeout rule, the test script reruns alone only the suites
+that timed out, and the result passes only if every failure was a timeout and
+every one of those suites passes alone. Anything in doubt stays a failure, and
+with no rule a failure is a failure. A Check that failed while another task
+had uncommitted changes is run again, with no fix, once they are gone. Running
+again does not by itself clear a failure: something that could have caused it
+must be gone, such as those changes, or you must say that something like an
+outside service was down (a queue run takes no such word).
+
+**Design decision.** When a task fails review a second time on the same part,
+one underlying cause, no fix goes out until a design decision is recorded. A
+Fable 5.2 principal decides; otherwise the judge does, and the principal only
+when the judge cannot be reached. `--start` refuses the fix while the decision
+is missing. If the part fails again after it, the playbook has the principal
+re-plan at once. The limit of three fixes still holds for other failures.
+
+**Older runs.** A run sealed before 0.23.0 keeps its wave rules, amended or
+not, and still resumes: `--start` answers by waves, the suite between waves is
+`wave-<n>`, and the script asks for no design decision. Such a run has no
+focused runs and no timeout reruns, and `--task` prints no `evidence:` lines
+for it.
+
+**Known limits.**
+
+- A loose `Timed out:` or `Passed total:` pattern, or a focused command such
+  as `echo {tests}` that runs no test, is refused by the reading of the plan
+  before the gate (by the principal, and the judge when there is one), not by
+  a script.
+- A runner that stops at its first failure, or a command that can also fail on
+  a coverage threshold or a lint step, must get no timeout rule. No script can
+  see that inside your project's own command.
+- A reviewer's `Part:` line with words before it, such as
+  `Finding 1: Part:`, is read as a mention and records nothing.
+- The 0.23.0 entry of `CHANGELOG.md` lists more.
+- What this saves in time is an estimate until it is measured.
+
+The exact rules and most of the refusals are in `standards/run-folder.md`.
 
 ## Git
 
@@ -792,6 +867,11 @@ records the line it prints in `decisions.md`, such as
 | Over 8 GB, up to 16 GB | 2 |
 | Over 16 GB | none |
 | Cannot be read | none |
+
+`check_run.py --start` holds builders to the cap. It counts every agent of
+the run that is still working, reviewers, the judge, the architect and QA
+included, from `activity.md`, and works the cap out as `--cap` does, without
+reading the `Cap:` line.
 
 Set `SWD_PARALLEL` to override it: a whole number from 1 to 999999, or
 `none` for no cap. Any other value, a longer number included, is ignored
