@@ -248,10 +248,11 @@ every comment, the ones marked `(TypeSafe not reachable) ` included.
    section would give it. When `--start` says a checkpoint is due, or that
    there is no `wave-<n>` run, run it as the build playbook says.
    Run `--task` before each code review and again after every fix, before the
-   commit, and read its `evidence:` lines as the build playbook says. Commit
-   the task and set its row to `done` only after the commit. In a run that
-   starts by dependency, a review that fails the same part twice gets a design
-   decision, as the Fix loop says.
+   commit, and read its `evidence:` lines as the build playbook says. Run it
+   again right before every commit too, and commit only when it prints
+   nothing. Commit the task and set its row to `done` only after the commit.
+   In a run that starts by dependency, a review that fails the same part twice
+   gets a design decision, as the Fix loop says.
    Test-first, the `check_run.py --task` check, the reviews for the run's
    mode (with their `Read the plan with:` lines) and the commit all work exactly as in the build playbook's Fix
    loop. Set the Agent tool's `model` and `effort` on every dispatch, as

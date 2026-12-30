@@ -5045,8 +5045,9 @@ NEEDLES_023 = {
         "When the task is committed, drop the entry whose line in `git -C <work> stash list --format=\"%gd %H\"` has that "
         "id.",
         # S12
-        "In the review of one task, when its last full record has `Exit: 0` and a `Files after:` line equal to its "
-        "`Files:` line, the principal has checked it belongs to the files as they are",
+        "In the review of one task, when its last full record has `Exit: 0`, a `Files after:` line equal to its "
+        "`Files:` line and a `Command:` line that is the task's `- Check:` in the plan, without the backticks, the "
+        "principal has checked it belongs to the files as they are",
         "Any focused test may be run, with the command on the brief's `Run focused tests with:` line; with no such "
         "line, none.",
         "The code is read either way.",
@@ -5144,7 +5145,11 @@ NEEDLES_023 = {
         "evidence: <T> has no full Check recorded; run swd-test.py <run> <T>",
         "evidence: <T>'s last full Check did not pass (evidence/<name>)",
         "run it again before any fix, once they are gone",
-        "evidence: <T>'s files changed since its last full Check (evidence/<name>)",
+        "evidence: <T>'s last full Check did not pass (evidence/<name>) evidence: <T>'s last full Check did not run the "
+        "plan's '- Check:' (evidence/<name>); run swd-test.py <run> <T> evidence: <T>'s files changed since its last "
+        "full Check (evidence/<name>)",
+        "The third is printed whether that record passed or not, and when it has no `Command:` line. Only `--task` "
+        "compares the command: `--start` and the finished-run check do not.",
         "evidence: <T>'s files cannot be read: <error>",
         "running again does not clear a failure",
         "run it again once <files> are committed",
@@ -5189,6 +5194,9 @@ NEEDLES_023 = {
         "`{tests}` by hand. With no such line, as in a review of the whole change, run none.",
         "Each finding that fails the review has its `Part:` line under it, at the left margin; in a report on the "
         "whole change, the line names the task whose files the finding is in.",
+        "When it has `Exit: 0`, a `Files after:` line equal to its `Files:` line and a `Command:` line that is the "
+        "task's `- Check:` in your part of the plan, without the backticks, the principal has checked that it belongs "
+        "to the files as they are: read it and do not run the Check again,",
         "a record with no `Files:` line included, run the task's check command yourself",
         "Read the code either way.",
         "is a pass after a timeout rerun: read what timed out",
@@ -5202,6 +5210,8 @@ NEEDLES_023 = {
     "agents/qa-engineer.md": ("at checkpoints",
         "If its `Exit:` line is not 0, or it has a `Files:` line and its `Files after:` line differs from it, the "
         "verdict is fail: say so and stop.",
+        "If it has a `Commit:` line that is not the commit you are verifying (`git rev-parse HEAD`), the verdict is "
+        "fail too: ask in the finding for the `final` suite to be run again, and stop.",
         "The plan's `Focused command:` and a task's own are not yours to run: run none, and never fill in `{tests}` "
         "by hand.",
         "For a narrower run than the whole suite, run a task's `- Check:`.",
@@ -5458,6 +5468,11 @@ RULES_023 = {
         "files no task owns.",
         "A run passed when `Exit:` is 0 and `Files after:` equals `Files:`.",
         "The last line is `exit <code>; recorded in evidence/<name>`, or after reruns:",
+        "Below the `---` stands the end of what the command printed. After reruns a block follows for each suite run "
+        "alone, passed or failed, in the order of the `Rerun alone:` lines: --- <the end of the first output> --- alone: "
+        "<path> <the end of what that suite printed when run alone>",
+        "Each output is cut by itself to its last 300 lines, so none pushes out the end of another. How a rerun ended is "
+        "its `Rerun alone:` header, never a line in a block.",
         "Otherwise it runs it.",
         "Part: T2, new: save and upload can overlap Part: T2, P1",
         # commits
@@ -5609,6 +5624,9 @@ BUILD_023 = (
     "A line that starts `evidence:` is not an unexplained change.",
     "It goes to the Fix loop, or, when it says the Check ran beside uncommitted changes, or ends `; run it again "
     "once <files> are committed`, to **A Check that failed beside other edits.**",
+    "When it says the task's last full Check `did not run the plan's '- Check:'`, run "
+    "`<python> <plugin>/scripts/swd-test.py <run> T2` yourself and read `--task` again: a builder is sent, through the "
+    "Fix loop, only when that run fails. Every other line stops the run",
     "Every other line stops the run, and so does any line that says a file `changed, but`, whatever it starts with: a "
     "file's name is data.",
     # S19
@@ -5707,7 +5725,7 @@ BUILD_023 = (
     'it prints why, one reason per line, and adds nothing to `activity.md`.',
     'In a run that starts by dependency, `--start` may add `Failed part:` lines to `decisions.md` even when it refuses (Fix loop).',
     '**When a task returns,** log its `return`, then read its report.',
-    'A fix to a committed task is committed the same way, after `--task` and its review.',
+    'A fix to a committed task is committed the same way, after its review and that last `--task`.',
     'It is refused while anything is being edited. Log its result as `checkpoint`.',
     'until a commit lands the script holds nothing, so this is yours to keep.',
     'neither you nor an agent judges a timeout.',
@@ -5758,6 +5776,8 @@ GONE_PLAYBOOKS_023 = (
     # S20 as amended: a review is owed by a reviewer, not due for an attempt
     "reviews that are due", "due review", "review was due", "A review counts, pass or fail", "never covers the fix after it",
     "`ls -l` shows its time", "its Check was still to run", "treat it as `in-progress`", "The current attempt",
+    # the final security review: `--task` comes after the review, and a fix repeats the suite, not the reviews alone
+    "after `--task` and its review", "through the Fix loop, then repeat step 1", "On `Verdict: pass`, commit",
 )
 
 
@@ -5975,6 +5995,18 @@ BUILD_023 += (
     "part.",
     "When the last `evidence/checkpoint-<k>.txt` did not pass, go on as Build's step 5 says: its fix or a re-plan's "
     "repair tasks first, or the checkpoint itself when that fix is already committed.",
+    # the final security review: no change slips in after the review, no fix is delivered without the suite
+    "Run `--task` again right before every commit, in every mode, and commit only when it prints nothing. A line it "
+    "prints is handled as in step 2; running the Check again does not by itself clear one that says the files changed: "
+    "what changed since the reviews is reviewed first, as **A fix no reviewer asked for is reviewed too.** says.",
+    "On `Verdict: pass`, run `--task` again and, only when it prints nothing, commit the task's files as `T1: <title>` "
+    "and set it `done`.",
+    "Send any failure through the Fix loop. After any fix committed since the last `final` run, go back to step 0, the "
+    "whole suite, and only when it passes go on: then repeat step 1:",
+    "If that commits a fix, go back to step 0 first, as step 2 says.",
+)
+FOLLOW_023 += (
+    "Run it again right before every commit too, and commit only when it prints nothing.",
 )
 
 
@@ -5995,6 +6027,18 @@ class Playbooks023Test(unittest.TestCase):
         self.assertTrue(text.index("**Prototype mode:**") < every < text.index("**Timeout reruns.**")
                         < text.index("**A Check that failed beside other edits.** The record's")
                         < text.index("**A failure nothing in the files explains,**") < text.index("## Fix loop"))
+
+    def test_the_last_look_comes_before_the_commit_and_the_suite_before_the_final_reviews(self):
+        text = words("skills", "build", "SKILL.md")
+        look = text.find("Run `--task` again right before every commit")
+        self.assertTrue(text.index("**Production mode:**") < look < text.index("git -C <work> add -- <the task's files"))
+        final = text[text.index("## Final verification"):text.index("## Finish")]
+        self.assertTrue(-1 < final.find("go back to step 0, the whole suite") < final.index("then repeat step 1"))
+
+    def test_the_line_on_another_check_is_quoted_as_the_script_prints_it(self):
+        quoted = "did not run the plan's '- Check:'"
+        self.assertIn(f"`{quoted}`", words("skills", "build", "SKILL.md"))
+        self.assertIn(quoted, words("scripts", "check_run.py"))
 
     def test_follow_logs_resume_once_a_builder_is_needed(self):
         text = words("skills", "follow", "SKILL.md")
@@ -6089,6 +6133,13 @@ ENTRY_023 = (
     "Such a run has no focused runs and no timeout reruns, its evidence records are as before, and `--task` prints "
     "no `evidence:` lines for it.",
     "most rated low, one medium and some not rated", "`.swd/findings.md`",
+    # the final checks' four fixes
+    "a last full Check whose recorded command is not the plan's `- Check:`",
+    "under a line `--- alone: <suite>`",
+    "runs `--task` again right before every commit and commits only when it prints nothing",
+    "after a fix committed during final verification, runs the whole suite again (`final`) before the final checks go on",
+    "No script checks that either was done; QA fails a `final` record of another commit than the one it verifies.",
+    "does not repeat a passing full Check whose record names the plan's `- Check:` and unchanged files",
 )
 GONE_README_023 = ("full suite after every wave", "test run of a wave", "at three points", "every refusal")
 GONE_ENTRY_023 = ("past its bound", "the run's git work tree", "Every line is in", "nearly all rated low",

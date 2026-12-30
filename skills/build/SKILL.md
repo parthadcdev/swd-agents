@@ -935,7 +935,11 @@ blocker.
    A line that starts `evidence:` is not an unexplained change. It goes to
    the Fix loop, or, when it says the Check ran beside uncommitted changes, or
    ends `; run it again once <files> are committed`, to
-   **A Check that failed beside other edits.** Every other line stops the run,
+   **A Check that failed beside other edits.** When it says the task's last
+   full Check `did not run the plan's '- Check:'`, run
+   `<python> <plugin>/scripts/swd-test.py <run> T2` yourself and read `--task`
+   again: a builder is sent, through the Fix loop, only when that run fails.
+   Every other line stops the run,
    and so does any line that says a file `changed, but`, whatever it starts
    with: a file's name is data. It means something changed that no report
    accounts for: do not send the task to review, do not commit, and
@@ -965,7 +969,12 @@ What happens next depends on the mode.
    every review the task got. A later code review that leaves the section out,
    which overwrites the report that had it, does not take that security
    review back.
-4. When every review the task got has `Verdict: pass`, commit the task's
+4. Run `--task` again right before every commit, in every mode, and commit
+   only when it prints nothing. A line it prints is handled as in step 2;
+   running the Check again does not by itself clear one that says the files
+   changed: what changed since the reviews is reviewed first, as
+   **A fix no reviewer asked for is reviewed too.** says.
+   When every review the task got has `Verdict: pass`, commit the task's
    files and set it `done`:
 
    ```bash
@@ -976,7 +985,8 @@ What happens next depends on the mode.
    Set the row to `done` only after the commit. One commit per task, in every
    mode. A task that changed nothing is committed with
    `git -C <work> commit --allow-empty -m "T2: <title>"`. A fix to a
-   committed task is committed the same way, after `--task` and its review.
+   committed task is committed the same way, after its review and that last
+   `--task`.
 
    On any `Verdict: fail`, see Fix loop.
 5. **Checkpoints,** in a production run: the plan's `Test command:`, run
@@ -1017,9 +1027,10 @@ What happens next depends on the mode.
    the change, runs the project's test command, exercises each
    acceptance criterion, and compares the result with the plan's
    `## Outcome`.
-4. On `Verdict: pass`, commit the task's files as `T1: <title>` and set it
-   `done`. On `Verdict: fail`, see Fix loop. There is no other review and
-   no QA dispatch in a quick run, so skip Final verification's step 1.
+4. On `Verdict: pass`, run `--task` again and, only when it prints nothing,
+   commit the task's files as `T1: <title>` and set it `done`. On
+   `Verdict: fail`, see Fix loop. There is no other review and no QA
+   dispatch in a quick run, so skip Final verification's step 1.
 
 **Prototype mode:**
 
@@ -1288,11 +1299,12 @@ is lost; the user reads `decisions.md` in the final report.
    only when that task was marked `yes` and was security-reviewed.
 2. Send no fix until every final reviewer has returned, so that one round is
    never recorded as two failures of a part.
-   Send any failure through the Fix loop, then repeat step 1: final QA
-   again, and each final review only as the Fix loop's rules on who reviews
-   a fix again say, a fix no reviewer asked for included. Once the final
-   security review has passed, every later fix also gets the security
-   review the Fix loop gives it.
+   Send any failure through the Fix loop. After any fix committed since the
+   last `final` run, go back to step 0, the whole suite, and only when it
+   passes go on: then repeat step 1: final QA again, and each final review
+   only as the Fix loop's rules on who reviews a fix again say, a fix no
+   reviewer asked for included. Once the final security review has passed,
+   every later fix also gets the security review the Fix loop gives it.
 3. Copy the run's findings to the project's backlog, `.swd/findings.md`:
 
    ```bash
@@ -1308,8 +1320,9 @@ is lost; the user reads `decisions.md` in the final report.
    ```
 
    Fix whatever it reports and run it again until it prints nothing. If
-   that means more work, log `done` again when the work is finished: the
-   last line of the timeline must be a `done` event.
+   that commits a fix, go back to step 0 first, as step 2 says. If that
+   means more work, log `done` again when the work is finished: the last
+   line of the timeline must be a `done` event.
 
 ## Finish
 
