@@ -42,13 +42,13 @@ class RecordsTest(Folder):
                    'Commit: abc\nFiles: f1\nFiles after: f2\nOther edits: {"a.py": "T2, T5"}\n---\nout\n')
         self.assertEqual(run_evidence.records(self.root, "T1"), [{
             "name": "T1-002.txt", "exit": 0, "kind": "focused", "commit": "abc", "files": "f1",
-            "files_after": "f2", "other": {"a.py": "T2, T5"}}])
+            "files_after": "f2", "other": {"a.py": "T2, T5"}, "other_known": True}])
 
     def test_an_older_record_is_a_full_check(self):
         self.write("evidence/T1-001.txt", "Command: x\nExit: 0\nWhen: now\n---\nok\n")
         record, = run_evidence.records(self.root, "T1")
         self.assertEqual(record, {"name": "T1-001.txt", "exit": 0, "kind": "full", "commit": None,
-                                  "files": None, "files_after": None, "other": {}})
+                                  "files": None, "files_after": None, "other": {}, "other_known": False})
         self.assertTrue(run_evidence.passed(record))
 
     def test_header_words_in_the_output_are_ignored(self):
@@ -72,10 +72,17 @@ class RecordsTest(Folder):
         self.assertEqual([r["exit"] for r in records], [None, None, None])
         self.assertFalse(any(run_evidence.passed(r) for r in records))
 
-    def test_other_edits_that_is_not_an_object(self):
-        for number, value in enumerate(("[1]", "nonsense", "3", "{}"), 1):
-            self.write(f"evidence/T1-{number}.txt", f"Exit: 0\nOther edits: {value}\n---\n")
-        self.assertEqual([r["other"] for r in run_evidence.records(self.root, "T1")], [{}] * 4)
+    def test_no_other_edits_is_told_from_a_line_that_is_missing_or_unreadable(self):
+        for text, known in (("Other edits: {}\n---\n", True), ("---\n", False), ("---\nOther edits: {}\n", False),
+                            ("Other edits: {}\n", False), ("Other edits: \n---\n", False),
+                            ("Other edits: [1]\n---\n", False), ("Other edits: []\n---\n", False),
+                            ("Other edits: nonsense\n---\n", False), ("Other edits: 3\n---\n", False),
+                            ("Other edits: null\n---\n", False), ('Other edits: {"a.py": "T2\n---\n', False),
+                            ("Other edits: " + "[" * 100000 + "\n---\n", False)):
+            with self.subTest(text[:40]):
+                self.write("evidence/T1-001.txt", "Exit: 0\n" + text)
+                record, = run_evidence.records(self.root, "T1")
+                self.assertEqual((record["other"], record["other_known"]), ({}, known))
 
     def test_passed(self):
         record = {"exit": 0, "files": "a", "files_after": "a"}

@@ -43,13 +43,15 @@ def _record(path):
             key, _, value = line.partition(": ")
             head.setdefault(key, value.strip())
     try:
-        other = json.loads(head.get("Other edits", "{}"))
+        other = json.loads(head.get("Other edits", ""))
     except (ValueError, RecursionError):
-        other = {}
+        other = None
+    known = isinstance(other, dict)  # a missing or damaged line must not read as "no other edits"
     code = head.get("Exit", "")
     return {"name": path.name, "exit": int(code) if re.fullmatch(r"-?[0-9]{1,10}", code) else None,
             "kind": head.get("Kind", "full"), "commit": head.get("Commit"), "files": head.get("Files"),
-            "files_after": head.get("Files after"), "other": other if isinstance(other, dict) else {}}
+            "files_after": head.get("Files after"), "other": other if known else {},
+            "other_known": known}
 
 
 def records(run_dir, label):
