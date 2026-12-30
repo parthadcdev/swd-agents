@@ -187,6 +187,15 @@ to index the worktree: indexing is the user's decision.
    left margin; in a report on the whole change, the line names the task whose
    files the finding is in.
 
+   `Part:` lines are read only in a run that starts by dependency, one whose
+   `decisions.md` has the line `Schedule sealed: by dependency`; an older run
+   needs none. `--start` refuses one that is indented, numbered, in a bullet,
+   bold or in backticks, misses its colon, has text after `P<k>` or none after
+   `new:`, or names a task that is not in the plan. To quote or mention a
+   `Part:` line, put `> ` before it, or keep it inside a sentence with other
+   words before it on the same line. Indenting is not enough, and in a code
+   block it still counts.
+
 ## Report
 
 Write your report in the run folder in the checker format from

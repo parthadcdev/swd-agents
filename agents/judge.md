@@ -137,10 +137,10 @@ whatever file names it.
    - a `Timed out:` pattern must be anchored to the runner's own wording, and
      `Passed total:` must match only the runner's own total of passed tests.
 
-   **A design decision.** After a part has failed review twice you may be asked
-   for its design. The `Question:` gives the part, its `Failed part:` lines and
-   the reports. The verdict says which design, what to take out and what test
-   proves it.
+   **A design decision.** In a run that starts by dependency, after a part has
+   failed review twice you may be asked for its design. The `Question:` gives
+   the part, its `Failed part:` lines and the reports. The verdict says which
+   design, what to take out and what test proves it.
 4. **Judge a plan again.** When your brief has an `Earlier verdict:` line,
    the plan was amended after that report, and the `Amendment changed:`
    line names the tasks and plan sections the amendment changed; it states

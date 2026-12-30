@@ -23,7 +23,7 @@ report in `reports/` must say `Verdict: pass`.
 | `ledger.md` | Principal only | One row per task: status, role, attempt count |
 | `activity.md` | Principal only | A timeline of the run, one line per event |
 | `start.lock` | `check_run.py --start` only | Nothing: it is the lock that lets one `--start` of the run work at a time. The first call makes it and it stays, so a refusal may leave an empty `start.lock` behind. Its being there means nothing: the system frees the lock when the call ends, after a crash too. Never delete it during a run: two calls could then both say yes |
-| `decisions.md` | Principal | Every ruling and assumption made after the gate |
+| `decisions.md` | Principal; `check_run.py --start` adds the `Failed part:` lines, also when it refuses | Every ruling and assumption made after the gate, and the parts that failed review |
 | `dashboard.html` | `swd-dashboard.py`, started by the principal | The live view of the run; never edited by hand |
 | `reports/*.md` | The agent that did the work | One report per piece of work |
 | `evidence/*.txt` | `swd-test.py` only | What each recorded test run printed and how it exited. Never written by hand |
@@ -421,6 +421,9 @@ it is put right:
     decisions.md: needs a line 'Branch: ...'
     decisions.md: the worktree <path> is not there
 
+`missing ledger.md` and the `needs a line 'Mode: ...'` refusal are also printed
+when the file is there but cannot be read.
+
 `--start` reads `ledger.md` strictly: every line that is not blank must be the
 header, the separator or a row of four cells, with its opening and closing `|`,
 whose id is a task of `plan.md`, one row per task. A note there, or a row for a
@@ -470,10 +473,11 @@ reason that holds:
 `<why>` is `its ledger row is <status>`, `no '<D>:' commit since the base`,
 `uncommitted changes in <file>`, `it is being built` or `it is not in plan.md`.
 The last three reasons hold first starts only, never a fix or a resumed task.
-The design-decision reasons are under `## decisions.md`. With no reason left, a
-`start` line that cannot be written still refuses, with
-`activity.md: cannot be written: <error>`. In a run sealed before 0.23.0
-`--start` answers by waves, with these in place of the dependency line:
+This stage's reasons about failed parts and design decisions are under
+`## decisions.md`. With no reason left, a `start` line that cannot be written
+still refuses, with `activity.md: cannot be written: <error>`. In a run sealed
+before 0.23.0 `--start` answers by waves, with these in place of the dependency
+line:
 
     <T> is in wave <w>, and <O> of wave <v> is not committed: <why>
     <T> is in wave <w>, and the last wave-<v> run of the test suite did not pass
@@ -667,18 +671,37 @@ on standard error.
 `--seal` on a run that starts by dependency also appends
 `Schedule sealed: by dependency` after the checksum lines. It counts only as
 part of a seal block: on the line straight after a `Plan checksum:` line, or
-after the `Staffing checksum:` line that follows one. Quoted text in
-`decisions.md` is indented, and the first line added after a seal is never
-quoted text. Indenting is not enough for a quoted line that begins with
-`Worktree:`, `Base commit:` or `Branch:`: put something before the key, such as
-`> `, or `--start` refuses when its value differs from the run's own.
+after the `Staffing checksum:` line that follows one. Every quoted line in
+`decisions.md` starts with `> `, whatever it begins with, and the first line
+added after a seal is never quoted text. Indenting is not enough: `--start` also
+compares an indented `Worktree:`, `Base commit:` or `Branch:` line, and refuses
+when its value differs from the run's own.
 
-**Failed parts and design decisions.** A report with `Verdict: fail` names the
-part of each finding that fails it (**Parts**, under `## Checker reports`).
-Before it decides, `--start` reads the code and security reviews, a task's and
-the final ones, and for each `Part:` line not collected before appends a line:
+**Failed parts and design decisions.** All of this holds only in a run that
+starts by dependency. In an older run `--start` records no failed part and asks
+for no design decision, and the build playbook's **Three fixes, then re-plan.**
+holds for every failure.
+
+A report with `Verdict: fail` names the part of each finding that fails it
+(**Parts**, under `## Checker reports`). In its last stage `--start <T>` reads
+the code and security reviews of `<T>` and the two final ones, and for each
+`Part:` line of a failing report it has not recorded yet adds a line, whether
+or not the task may then start:
 
     Failed part: T2 P1, attempt 1, reports/T2-code-reviewer.md, 1a2b3c4d5e6f: save and upload can overlap
+
+Only `--start` writes these lines: nobody adds, changes or deletes one, except
+to complete a line cut short, as said below. `attempt` is the number of `start`
+lines the task has when `--start` first reads the report. A refusal in an
+earlier stage records nothing. When anything in a report is refused, no line of
+that report is recorded. A record cut short, by a full disk or a killed call, is
+completed by the next call that reads the same report. The 12 digits are the
+start of a SHA-256 over the report's time stamp and its bytes, so a report still
+there from an earlier round is not recorded twice. One whose time stamp changes
+counts as written again, even with the same words: never copy or touch a report.
+The reviewer's words are kept on one line, without unprintable characters and
+cut to 120 characters; a `new:` part whose words are then those of an earlier
+part of that task is that part.
 
 After the second failed review on one part, no fix goes out until the design
 decision is recorded, as `Design decision: <T> <P>: <text>` below the second
@@ -693,13 +716,71 @@ architect amends the plan. If the same part fails again after it, the next
 step is the root-cause re-plan at once, whatever `Attempts` says. Whichever
 comes first, that or `Attempts` 4, causes the one re-plan; then the build
 playbook's **If the re-planned work also fails** holds. Its **Three fixes, then
-re-plan.** still holds for all other failures. The `--start` reasons:
+re-plan.** still holds for all other failures.
 
+How `--start` counts and judges these:
+
+- Attempts count, not reports, and a report counts for the attempt current when
+  `--start` first reads it: two reviews read before the task's next `start` line
+  are one failure, one read after it is a new one. So no fix goes out until
+  every reviewer of the round has returned, in every round and not only the
+  final one.
+- A decision below the second failure counts when judged by the last
+  `Conductor:` line above it. One that needs the judge and stands above the
+  judge's line does not count: write it again below that line.
+- An empty or placeholder value, such as `none` or `TBD`, does not count in a
+  `Design decision:`, `Judge ruling:` or `Judge unreachable:` line.
+- In a run `/swd:queue` started the queue's own model counts, not the
+  `Conductor:` line, and `<model>` reads `a model other than Fable 5.2`.
+- A part that failed twice holds its task only until its design decision counts.
+  What follows the decision (the re-plan at once if the same part fails again;
+  that or `Attempts` 4 causing the one re-plan) is the build playbook's rule,
+  and no script checks it.
+
+It refuses what it cannot read for certain, because a failed part could be lost
+there:
+
+    decisions.md line <n>: expected 'Failed part: ...' as check_run.py --start writes it
+    decisions.md: cannot be written: <error>
+    reports/<name>: cannot be read
+    reports/<name>: needs exactly one Verdict line, found <n>
+    reports/<name> line <n>: expected 'Part: <task id>, new: <what is wrong>' or 'Part: <task id>, P<n>' at the left margin, with a task of plan.md; send it back to its reviewer
     reports/<name>: Verdict: fail with no 'Part: <T>, ...' line; send it back to its reviewer to add one
+    reports/<name>: Verdict: fail with no 'Part: T<n>, ...' line; send it back to its reviewer to add one
     reports/<name>: 'Part: <T>, P9': <T> has no such part; send it back to its reviewer
+
+The first line is for a `Failed part:` line at the left margin that no longer
+has the form `--start` writes: put it back as it was. While it is printed
+nothing is recorded. `--start` checks only the form: a changed line, or a quote
+at the left margin, that keeps the form is not noticed and counts as a record.
+So never change one, and put `> ` before a quote.
+
+**A `Failed part:` line cut short** is completed, never removed: removing it can
+free a task that needs a design decision. Run `--start` for the task whose call
+was cut: it finishes the line while the report is unchanged. If that call prints
+the first line too, the principal completes the line by hand. Keep the task,
+part and attempt it shows. They can be told only when the comma after the
+attempt is there, because `P1` may be the start of `P12`; when they cannot, stop
+and ask the user, and an unattended run stops as blocked. Fill in the rest: the
+report's name, any digits from 0 to 9 and a to f for those lost of the 12, and
+the words of the part's earlier line or, with none, of its reviewer. End the
+line, and say in a ruling below it that it was completed by hand. Cut inside a
+character such as `é`, `decisions.md` cannot be read and `--start` prints
+`the plan is not sealed: no 'Plan checksum:' line in decisions.md`: remove only
+the broken bytes at its end, not the line and with no line end after it, and go
+on as above.
+
+The verdict line is asked of every review `--start` reads, a passing one too,
+and counted after every kind of line break, a hidden one included; `found 0`
+also stands for a single line that is not exactly `Verdict: pass` or
+`Verdict: fail`. The line with `T<n>` as it stands is for a final report, which
+may name any task. What is wrong in a final report refuses every task's start
+until it is put right.
+
+The reasons about the design decision itself:
+
     <T> <P> (<name>) failed review after attempts <a> and <b>: record 'Design decision: <T> <P>: <the design>' in decisions.md before the next fix
     <T> <P>: the conductor is on <model>, so its design decision needs the Fable judge first: a 'Judge ruling: ...' line, or 'Judge unreachable: ...', above it
-    <T> <P> (<name>) failed again after its design decision: the next step is a re-plan, sealed again
 
 **Other lines the rules read.** `Rerun allowed: T3-004, <their words>` clears
 one failed run (see `## activity.md`); it is written only on the user's word,
@@ -716,13 +797,14 @@ case the fix) goes first and each other one is set aside: set its row to
     git -C <work> stash push -u -m "swd <run name> T3" -- <T3's changed files>
     git -C <work> stash list --format="%H %gs"
 
-and write `Set aside: T3 <sha>`. When the first task has passed, been reviewed
-and been committed, run `git -C <work> stash apply <sha>`, add
-`Restored: T3 <sha>`, set the row back to `in-progress` and run its Check
-again. This is no new dispatch, so `Attempts` stays as it is. Never
-`stash pop`: the stash is shared with the user's copy. A conflict goes to that
-task's builder. When the task is committed, drop the entry, finding its number
-by its message.
+and write `Set aside: T3 <sha>`. From then on find the stash by that id, never
+by its message alone. When the first task has passed, been reviewed and been
+committed, run `git -C <work> stash apply <sha>`, add `Restored: T3 <sha>`, set
+the row back to `in-progress` and run its Check again. This is no new dispatch,
+so `Attempts` stays as it is. Never `stash pop`: the stash is shared with the
+user's copy. A conflict goes to that task's builder. When the task is committed,
+drop the entry whose line in `git -C <work> stash list --format="%gd %H"` has
+that id.
 
 Before the seal the principal adds one line, `Plan judged: <one sentence>`,
 saying the plan was judged against the spec.
@@ -944,6 +1026,14 @@ part added or changed? The first yes makes it that part: write
 `Part: T<n>, P<k>`. Three noes make it a new one: write
 `Part: T<n>, new: <what is wrong, in a few words>`. In doubt, it is the earlier
 part. Which reviewer found it counts for nothing.
+
+`Part:` lines are read only in a run that starts by dependency, one whose
+`decisions.md` has the line `Schedule sealed: by dependency`; an older run
+needs none. `--start` refuses one that is indented, numbered, in a bullet, bold
+or in backticks, misses its colon, has text after `P<k>` or none after `new:`,
+or names a task that is not in the plan. To quote or mention a `Part:` line, put
+`> ` before it, or keep it inside a sentence with other words before it on the
+same line. Indenting is not enough, and in a code block it still counts.
 
 ## Judge reports
 
