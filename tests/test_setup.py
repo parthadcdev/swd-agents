@@ -299,6 +299,8 @@ class SetupTest(unittest.TestCase):
                 f"swd-clean.py {run}",
                 f"check_run.py --plan {run}", f"check_run.py --seal {run}", f"check_run.py --task T2 {run}",
                 f"check_run.py --finish {run}", f"check_run.py {run}",
+                f"check_run.py --start T2 {run}", f"swd-test.py {run} checkpoint",
+                f"swd-test.py {run} T2 --focused tests/test_a.py tests/test_b.py",
                 f"swd-dashboard.py --watch --open {run}",
                 f"swd-log.py {run} dispatch T1 generalist-engineer", f"swd-log.py {run} verdict T1 code-reviewer pass",
                 f"swd-log.py {run} blocked the Fable judge could not be reached for the plan",
