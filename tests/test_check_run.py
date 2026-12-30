@@ -136,9 +136,12 @@ def empty_part(text, part):
 MARKER = "Schedule: by dependency\n"
 
 
+FOCUSED = "Focused command: none (no test runner)\n"
+
+
 def mark(text):
-    """A plan with the marker in its header."""
-    return text.replace("# Plan\n", "# Plan\n\n" + MARKER, 1)
+    """A plan with the marker, and the Focused command line it then needs, in its header."""
+    return text.replace("# Plan\n", "# Plan\n\n" + FOCUSED + MARKER, 1)
 
 
 def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None, marked=False):
@@ -166,7 +169,7 @@ def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None
     evidence = {"T1-001": 1, "T1-002": 0, "final-001": 0}
     if not single:
         evidence.update({"T2-001": 1, "T2-002": 0})
-        if mode == "production":
+        if mode == "production" and not marked:   # a run that starts by dependency is asked for no wave suite
             evidence["wave-1-001"] = 0
     (run / "evidence").mkdir()
     for name, code in evidence.items():
@@ -197,7 +200,19 @@ def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None
         commit(repo, "T1: First thing" if marked else "W1: first wave", ["a.py", "tests/test_a.py"])
         if not single:
             commit(repo, "T2: Second thing" if marked else "W2: second wave", ["b.py"])
+    if marked:
+        record_files(repo, run, {"T1": ["a.py", "tests/test_a.py"], **({} if single else {"T2": ["b.py"]})})
     return repo, run
+
+
+def record_files(repo, run, tasks):
+    """A marked run's records say which files they ran on: the passing run on today's, the failing one before the code."""
+    from run_evidence import fingerprint
+    replace(run / "evidence" / "final-001.txt", "When: now\n", f"When: now\nFiles: {'1' * 64}\nFiles after: {'1' * 64}\n")
+    for task, names in tasks.items():
+        for number, files in (("001", "0" * 64), ("002", fingerprint(repo, names))):
+            path = run / "evidence" / f"{task}-{number}.txt"
+            replace(path, "When: now\n", f"When: now\nFiles: {files}\nFiles after: {files}\n")
 
 
 def replace(path, old, new):
@@ -2236,6 +2251,375 @@ class DependencyMarkerTest(unittest.TestCase):
         repo, run = make_run(self.tmp)
         with tempfile.TemporaryDirectory() as not_a_repo:
             self.assertEqual(self.cr.being_edited(run, Path(not_a_repo)), [f"{not_a_repo}: cannot read git status"])
+
+
+class EvidenceRulesTest(unittest.TestCase):
+    """C6 and, at --plan and --seal, C5's plan rules: what only a run that starts by dependency is held to."""
+
+    def setUp(self):
+        import check_run
+        import run_evidence
+        self.cr, self.ev = check_run, run_evidence
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = self._tmp.name
+
+    def run_of(self, **kwargs):
+        """A marked run with only the records a test writes for T1."""
+        repo, run = make_run(self.tmp, marked=True, **kwargs)
+        for path in (run / "evidence").glob("T1-*.txt"):
+            path.unlink()
+        return repo, run
+
+    def head(self, repo):
+        return subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              encoding="utf-8", check=True).stdout.strip()
+
+    def record(self, repo, run, name, code=0, kind="full", files=None, after=None, other="{}", at=None):
+        """A record as swd-test.py writes one in a marked run, on T1's files as they are now unless told otherwise."""
+        files = files or self.ev.fingerprint(repo, ["a.py", "tests/test_a.py"])
+        (run / "evidence" / f"{name}.txt").write_text(
+            f"Command: x\nExit: {code}\nWhen: now\nKind: {kind}\nCommit: {at or self.head(repo)}\nFiles: {files}\n"
+            f"Files after: {after or files}\nOther edits: {other}\n---\noutput\n", encoding="utf-8")
+
+    def task(self, repo, run):
+        return [p for p in self.cr.check_task(run, repo, "T1") if p.startswith("evidence: ")]
+
+    NONE = "evidence: T1 has no full Check recorded; run swd-test.py <run> T1"
+    FAILED = "evidence: T1's last full Check did not pass (evidence/{})"
+    CHANGED = "evidence: T1's files changed since its last full Check (evidence/{})"
+    AGAIN = ("evidence: T1 failed (evidence/{}) and then passed on the same files (evidence/{}): "
+             "running again does not clear a failure")
+    COMMITTED = ("evidence: T1 failed (evidence/{}) and then passed on the same files (evidence/{}); "
+                 "run it again once {} are committed")
+
+    def test_task_needs_a_full_check_and_a_focused_run_is_none(self):
+        repo, run = self.run_of()
+        self.assertEqual(self.task(repo, run), [self.NONE])
+        self.record(repo, run, "T1-001", kind="focused")
+        self.assertEqual(self.task(repo, run), [self.NONE])
+        self.record(repo, run, "T1-002")
+        self.assertEqual(self.task(repo, run), [])
+        self.record(repo, run, "T1-003", code=1, kind="focused")   # a later focused run is not the Check
+        self.assertEqual(self.task(repo, run), [])
+
+    def test_task_says_when_the_last_full_check_did_not_pass(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1)
+        self.assertEqual(self.task(repo, run), [self.FAILED.format("T1-001.txt")])
+        self.record(repo, run, "T1-002", after="0" * 64)   # exit 0, but the files changed while it ran
+        self.assertEqual(self.task(repo, run), [self.FAILED.format("T1-002.txt")])
+        self.record(repo, run, "T1-003", code=1, other='{"b.py": "T2, T5", "c.py": "T2", "x.txt": ""}')
+        self.assertEqual(self.task(repo, run), [
+            self.FAILED.format("T1-003.txt") + "; it ran beside uncommitted changes of T2, T5 (b.py, c.py, x.txt): "
+            "run it again before any fix, once they are gone"])
+        self.record(repo, run, "T1-004", code=1, other='{"x.txt": ""}')
+        self.assertIn("of no task (x.txt)", self.task(repo, run)[0])
+
+    def test_task_says_when_the_files_changed_since_the_check(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001")
+        (repo / "a.py").write_text("later\n", encoding="utf-8")
+        self.assertEqual(self.task(repo, run), [self.CHANGED.format("T1-001.txt")])
+        (run / "evidence" / "T1-002.txt").write_text("Command: x\nExit: 1\nWhen: now\n---\n", encoding="utf-8")
+        self.assertEqual(self.task(repo, run), [self.FAILED.format("T1-002.txt"), self.CHANGED.format("T1-002.txt")])
+
+    def test_task_reports_a_file_it_cannot_read(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001")
+        (repo / "a.py").unlink()
+        (repo / "a.py").mkdir()
+        problems = self.task(repo, run)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith("evidence: T1's files cannot be read: "), problems)
+
+    def test_running_again_does_not_clear_a_failure(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1)
+        self.record(repo, run, "T1-002", code=1, other='{"b.py": "T2"}')
+        self.record(repo, run, "T1-003")
+        self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-001.txt", "T1-003.txt")])   # T1-002 is cleared
+
+    def test_a_failure_beside_edits_that_are_gone_is_cleared(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1, other='{"b.py": "T2", "c.py": "T3"}')
+        self.record(repo, run, "T1-002", other='{"d.py": "T4"}')
+        self.assertEqual(self.task(repo, run), [])
+        self.record(repo, run, "T1-003", other='{"b.py": "T2"}')
+        self.assertEqual(self.task(repo, run), [self.COMMITTED.format("T1-001.txt", "T1-003.txt", "b.py")])
+
+    def bare(self, run, name, code=0, kind="full"):
+        """A record with no 'Files:' lines, as an older script or a damaged write leaves one."""
+        (run / "evidence" / f"{name}.txt").write_text(f"Command: x\nExit: {code}\nWhen: now\nKind: {kind}\n---\n",
+                                                      encoding="utf-8")
+
+    def test_a_failure_on_the_same_files_counts_however_far_back(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1, files="1" * 64)   # other files: says nothing about today's
+        self.record(repo, run, "T1-002")
+        self.assertEqual(self.task(repo, run), [])
+        self.record(repo, run, "T1-002", code=1)
+        self.record(repo, run, "T1-003", code=1, files="2" * 64)   # edit, run
+        self.bare(run, "T1-004", code=1)                           # a record with no 'Files:' stops nothing
+        (run / "evidence" / "T1-005.txt").write_text("", encoding="utf-8")
+        self.record(repo, run, "T1-006")                           # put the edit back, pass
+        self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-002.txt", "T1-006.txt")])
+
+    def test_an_earlier_pass_on_moving_files_is_a_failure(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", after="0" * 64)
+        self.record(repo, run, "T1-002")
+        self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-001.txt", "T1-002.txt")])
+
+    def test_a_passing_record_that_does_not_say_what_it_ran_beside_clears_nothing(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1, other='{"b.py": "T2"}')
+        for other in ("not json", "[]", None):
+            with self.subTest(other):
+                self.record(repo, run, "T1-002", other=other)
+                if other is None:
+                    replace(run / "evidence" / "T1-002.txt", "Other edits: None\n", "")
+                self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-001.txt", "T1-002.txt")])
+
+    def test_a_fix_of_committed_work_clears_a_failure(self):
+        for name, subject, cleared in (("another committed task again", "T2: fix", True),
+                                       ("the checked task's own commit", "T1: fix", False),
+                                       ("a task's first commit", "T3: third", False),
+                                       ("an earlier run's task id", "T9: nine", False),
+                                       ("no task commit", "note", False)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                self.tmp = tmp
+                repo, run = self.run_of()
+                self.record(repo, run, "T1-001", code=1)
+                commit(repo, subject, ["c.py"])
+                self.record(repo, run, "T1-002")
+                self.assertEqual(self.task(repo, run), [] if cleared else [self.AGAIN.format("T1-001.txt", "T1-002.txt")])
+
+    def test_an_empty_commit_clears_nothing(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1)
+        git(repo, "commit", "--allow-empty", "-m", "T2: nothing")
+        self.record(repo, run, "T1-002")
+        self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-001.txt", "T1-002.txt")])
+
+    def test_a_commit_already_there_at_the_failure_does_not_clear_it(self):
+        repo, run = self.run_of()
+        commit(repo, "T2: fix", ["c.py"])
+        self.record(repo, run, "T1-001", code=1)
+        self.record(repo, run, "T1-002")
+        self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-001.txt", "T1-002.txt")])
+
+    def test_a_record_whose_commit_is_unknown_clears_nothing_and_reaches_no_command(self):
+        repo, run = self.run_of()
+        for at in ("--output=stolen", "f" * 40):
+            with self.subTest(at):
+                self.record(repo, run, "T1-001", code=1, at=at)
+                commit(repo, "T2: fix", ["c.py"])
+                self.record(repo, run, "T1-002")
+                self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-001.txt", "T1-002.txt")])
+                self.record(repo, run, "T1-001", code=1)
+                self.record(repo, run, "T1-002", at=at)
+                commit(repo, "T2: again", ["c.py"])
+                self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-001.txt", "T1-002.txt")])
+                self.assertFalse((repo / "stolen").exists())
+
+    def test_a_record_with_a_shortened_commit_id_clears_nothing(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1)
+        commit(repo, "T2: fix", ["c.py"])
+        self.record(repo, run, "T1-002", at=self.head(repo)[:7])   # swd-test.py writes it whole
+        self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-001.txt", "T1-002.txt")])
+
+    def test_a_base_commit_that_is_no_commit_id_never_reaches_git(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1)
+        commit(repo, "T2: fix", ["c.py"])
+        self.record(repo, run, "T1-002")
+        self.assertEqual(self.task(repo, run), [])
+        before = (run / "decisions.md").read_text(encoding="utf-8")
+        for base in ("--output=stolen", "HEAD"):
+            with self.subTest(base):
+                (run / "decisions.md").write_text(f"Base commit: {base}\n" + before, encoding="utf-8")
+                self.assertEqual(self.task(repo, run), [self.AGAIN.format("T1-001.txt", "T1-002.txt")])
+                self.assertIn(f"{repo}: cannot read git history", self.cr.check_run(run, repo))
+                self.assertEqual(list(repo.glob("stolen*")), [])
+
+    def test_only_the_users_line_allows_a_rerun(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1)
+        self.record(repo, run, "T1-002")
+        before = (run / "decisions.md").read_text(encoding="utf-8")
+        refused = [self.AGAIN.format("T1-001.txt", "T1-002.txt")]
+        for line, expected in (("Rerun allowed: T1-001, the database was down", []),
+                               ("Rerun allowed: T1-001, TBD", refused),
+                               ("Rerun allowed: T1-001, ", refused),
+                               ("Rerun allowed: T1-001", refused),
+                               ("Rerun allowed: T1-0011, it was down", refused),
+                               ("    Rerun allowed: T1-001, quoted", refused),
+                               ("note\u2028Rerun allowed: T1-001, hidden", refused)):
+            with self.subTest(line):
+                (run / "decisions.md").write_text(before + line + "\n", encoding="utf-8")
+                self.assertEqual(self.task(repo, run), expected)
+
+    def test_a_run_nobody_attends_has_no_one_to_allow_a_rerun(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1)
+        self.record(repo, run, "T1-002")
+        with open(run / "decisions.md", "a", encoding="utf-8") as f:
+            f.write("Rerun allowed: T1-001, flaky\n")
+        env = {k: v for k, v in os.environ.items() if k != "SWD_UNATTENDED"}
+        refused = self.AGAIN.format("T1-001.txt", "T1-002.txt")
+        for value, expected in ((None, False), ("", False), ("opus", True), ("fable", True), ("junk", True)):
+            with self.subTest(value):
+                result = subprocess.run([sys.executable, str(SCRIPT), "--task", "T1", str(run)], capture_output=True,
+                                        text=True, encoding="utf-8",
+                                        env=env if value is None else {**env, "SWD_UNATTENDED": value})
+                self.assertEqual(refused in result.stdout.splitlines(), expected, result.stdout)
+
+    def test_task_of_an_older_run_is_not_held_to_these_rules(self):
+        repo, run = make_run(self.tmp)
+        self.record(repo, run, "T1-003", code=1)
+        self.assertEqual(self.cr.check_task(run, repo, "T1"), [])
+
+    def test_task_on_the_command_line(self):
+        repo, run = self.run_of()
+        env = {k: v for k, v in os.environ.items() if k != "SWD_UNATTENDED"}
+        result = subprocess.run([sys.executable, str(SCRIPT), "--task", "T1", str(run)], capture_output=True, text=True,
+                                encoding="utf-8", env=env)
+        self.assertEqual((result.returncode, result.stdout.splitlines()), (1, [self.NONE]))
+
+    # --- the finished run -----------------------------------------------------------------------
+
+    NO_RED = ("evidence: T1 has no failing run recorded before a passing one; "
+              "builders run their check with swd-test.py")
+    NOT_LAST = "evidence: T1's last recorded run did not pass"
+
+    def finished(self, *records):
+        """check_run's problems for a fresh marked run whose T1 has these (code, keywords) records."""
+        with tempfile.TemporaryDirectory() as tmp:
+            self.tmp = tmp
+            repo, run = self.run_of()
+            for number, (code, extra) in enumerate(records, 1):
+                self.record(repo, run, f"T1-{number:03d}", code, **extra)
+            return self.cr.check_run(run, repo)
+
+    def test_a_finished_run_needs_a_failure_before_a_passing_full_check(self):
+        focused, moved = {"kind": "focused"}, {"after": "0" * 64}
+        for name, records, expected in (
+                ("focused red, full green", [(1, focused), (0, {})], []),
+                ("full red, full green", [(1, {}), (0, {})], []),
+                ("a later focused failure", [(1, focused), (0, {}), (1, focused)], []),
+                ("no record", [], [self.NO_RED]),
+                ("green only", [(0, {})], [self.NO_RED]),
+                ("a focused pass is not the Check", [(1, focused), (0, focused)], [self.NO_RED]),
+                ("red after the pass", [(0, {}), (1, {}), (0, {})], [self.NO_RED]),
+                ("exit 0 on moving files is not red", [(0, moved), (0, {})], [self.NO_RED]),
+                ("exit 0 on moving files is not green", [(1, {}), (0, moved)], [self.NO_RED]),
+                ("the last full one fails", [(1, {}), (0, {}), (1, {})], [self.NOT_LAST]),
+                ("the last full one moved", [(1, {}), (0, {}), (0, moved)], [self.NOT_LAST])):
+            with self.subTest(name):
+                self.assertEqual(self.finished(*records), expected)
+
+    def test_a_finished_marked_run_is_asked_for_checkpoints_not_waves(self):
+        repo, run = make_run(self.tmp, marked=True)
+        self.assertEqual(self.cr.check_run(run, repo), [])
+        failed = ["evidence: the last checkpoint run of the test suite did not pass"]
+        self.record(repo, run, "checkpoint-001", 1, kind="suite")
+        self.assertEqual(self.cr.check_run(run, repo), failed)
+        self.record(repo, run, "checkpoint-002", kind="suite")
+        self.assertEqual(self.cr.check_run(run, repo), [])
+        self.record(repo, run, "checkpoint-003", kind="suite", after="0" * 64)
+        self.assertEqual(self.cr.check_run(run, repo), failed)
+
+    def test_the_final_run_of_a_marked_run_must_have_passed_on_still_files(self):
+        repo, run = make_run(self.tmp, marked=True)
+        self.record(repo, run, "final-002", kind="suite", after="0" * 64)
+        self.assertEqual(self.cr.check_run(run, repo), ["evidence: the last final run of the test suite did not pass"])
+        for path in (run / "evidence").glob("final-*.txt"):
+            path.unlink()
+        self.assertEqual(self.cr.check_run(run, repo),
+                         ["evidence: no final run of the test suite recorded; run swd-test.py <run> final"])
+
+    def test_a_marked_run_counts_no_record_without_files_as_passing(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1)
+        self.bare(run, "T1-002")
+        self.assertEqual(self.cr.check_run(run, repo), [self.NO_RED])
+        self.record(repo, run, "T1-002")
+        self.bare(run, "T1-003")
+        self.assertEqual(self.cr.check_run(run, repo), [self.NOT_LAST])
+        (run / "evidence" / "T1-003.txt").unlink()
+        for label in ("final", "checkpoint"):
+            with self.subTest(label):
+                self.record(repo, run, f"{label}-001", kind="suite")
+                self.bare(run, f"{label}-002", kind="suite")
+                self.assertEqual(self.cr.check_run(run, repo),
+                                 [f"evidence: the last {label} run of the test suite did not pass"])
+                self.record(repo, run, f"{label}-002", kind="suite")
+
+    def test_a_start_line_counts_as_the_dispatch_line(self):
+        repo, run = make_run(self.tmp, marked=True)
+        replace(run / "activity.md", "dispatch T2 backend-engineer", "start T2 backend-engineer attempt 1")
+        self.assertEqual(self.cr.check_run(run, repo), [])
+
+    def test_an_older_run_answers_every_evidence_case_as_before(self):
+        def write(run, name, code):
+            (run / "evidence" / f"{name}.txt").write_text(f"Command: x\nExit: {code}\nWhen: now\n---\nboom\n",
+                                                          encoding="utf-8")
+
+        def drop(run, name):
+            (run / "evidence" / f"{name}.txt").unlink()
+
+        report = "T1-generalist-engineer.md"
+        for name, change, expected in (
+                ("as made", lambda run: None, []),
+                ("only the passing run", lambda run: drop(run, "T1-001"), [self.NO_RED]),
+                ("the last run fails", lambda run: write(run, "T1-003", 1), [self.NOT_LAST]),
+                ("no final", lambda run: drop(run, "final-001"),
+                 ["evidence: no final run of the test suite recorded; run swd-test.py <run> final"]),
+                ("final fails", lambda run: write(run, "final-002", 1),
+                 ["evidence: the last final run of the test suite did not pass"]),
+                ("no wave suite", lambda run: drop(run, "wave-1-001"),
+                 ["evidence: no wave-1 run of the test suite recorded; run swd-test.py <run> wave-1"]),
+                ("a checkpoint means nothing", lambda run: write(run, "checkpoint-001", 1), []),
+                ("placeholder output", lambda run: replace(run / "reports" / report, "FAILED (errors=1)", "TODO"),
+                 [f"reports/{report}: section 'Test first (failing)' has no command output"]),
+                ("missing section", lambda run: replace(run / "reports" / report, "## Test after (passing)\nOK\n", ""),
+                 [f"reports/{report}: missing section 'Test after (passing)'"])):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp)
+                change(run)
+                self.assertEqual(self.cr.check_run(run, repo), expected)
+                self.assertEqual(self.cr.check_task(run, repo, "T1"), [])
+
+    # --- --plan and --seal ----------------------------------------------------------------------
+
+    def cli(self, *args):
+        env = {k: v for k, v in os.environ.items() if k != "SWD_UNATTENDED"}
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8", env=env)
+
+    def test_plan_and_seal_report_the_focused_and_timeout_rules(self):
+        repo, run = make_run(self.tmp, marked=True)
+        replace(run / "plan.md", FOCUSED, "Timed out: `x`\n")
+        replace(run / "plan.md", "- Depends: T1\n", "- Depends: T1\n- Focused command: `jest`\n")
+        expected = self.ev.plan_rules((run / "plan.md").read_text(encoding="utf-8"))[1]
+        self.assertEqual(len(expected), 3, expected)
+        before = (run / "decisions.md").read_text(encoding="utf-8")
+        for mode in ("--plan", "--seal"):
+            result = self.cli(mode, str(run))
+            self.assertEqual((result.returncode, result.stdout.splitlines()), (1, expected), mode)
+        self.assertEqual((run / "decisions.md").read_text(encoding="utf-8"), before)
+        self.assertEqual(self.cr.check_plan(run), [])   # the finished-run check calls it: unchanged
+
+    def test_an_older_plan_needs_no_focused_command(self):
+        repo, run = make_run(self.tmp)
+        self.cr.seal_plan(run)
+        replace(run / "plan.md", "- Depends: T1\n", "- Depends: T1\n- Focused command: nonsense\n")
+        with open(run / "decisions.md", "a", encoding="utf-8") as f:
+            f.write("Plan judged: the amended plan meets the criteria.\n")
+        for mode in ("--plan", "--seal"):
+            result = self.cli(mode, str(run))
+            self.assertEqual(result.returncode, 0, result.stdout)
 
 
 class CapTest(unittest.TestCase):

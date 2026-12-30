@@ -3,7 +3,7 @@
 
     python3 check_run.py --plan <run_dir>      check spec.md, plan.md, the Kind line and, in a bug run, diagnosis.md and the 'Conductor:' line only (before the gate)
     python3 check_run.py --seal <run_dir>      check the plan, the Kind line and, in a bug run, diagnosis.md, the 'Plan judged:' line, staffing.md and, on a conductor other than Fable 5.2, the Fable judge's line and, in a run /swd:queue started, the judge's own verdict that the plan holds, then record the checksums of the plan and of staffing.md in decisions.md
-    python3 check_run.py --task T1 <run_dir>   check a returned task's changes before review and, in a run /swd:queue started, a sealed plan
+    python3 check_run.py --task T1 <run_dir>   check a returned task's changes before review and, in a run that starts by dependency, its recorded full Check and, in a run /swd:queue started, a sealed plan
     python3 check_run.py <run_dir>             check a finished run (a sealed run is not asked for '## Outcome'; an unsealed one is) and, in a run /swd:queue started, a sealed plan
     python3 check_run.py --finish <run_dir>    check the run was delivered and cleaned up
     python3 check_run.py --slice <who> <run_dir>   print one role's part of plan.md: builder:T1, review:T1, review:final or qa
@@ -32,6 +32,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+# run_evidence is imported where it is used: swd-queue.py and others import this module for its readers alone.
+
 BUILDERS = {
     "generalist-engineer", "backend-engineer", "frontend-engineer",
     "database-engineer", "devops-engineer", "docs-writer",
@@ -51,6 +53,7 @@ EVIDENCE_SECTIONS = ("Test first (failing)", "Test after (passing)")
 TASK_RE = re.compile(r"^### (T\d+): (.+)$")
 TASK_LIKE_RE = re.compile(r"^#+\s*T(ask)?\s*\d+\b", re.I)  # a heading that was meant to be a task
 BASE_RE = re.compile(r"^Base commit: (\S+)", re.M)
+COMMIT_ID_RE = re.compile(r"[0-9a-fA-F]{4,64}")  # decisions.md is text: only a commit id may reach git
 FINISHES = ("merge-push", "pr", "branch")
 CONDUCTORS = ("Fable 5.2", "Opus 5.6", "Opus 5.5")
 SEAL_RE = re.compile(r"^Plan checksum: ([0-9a-f]{64})\s*$", re.M)
@@ -357,6 +360,12 @@ def schedule_problems(run_dir):
     return [f"plan.md: needs exactly one line 'Schedule: {MARKER}' above its first '## ' heading"]
 
 
+def rule_problems(run_dir):
+    """C5, for --plan and --seal only: the focused command and timeout rule of a run that starts by dependency."""
+    import run_evidence
+    return run_evidence.plan_rules(read(run_dir / "plan.md") or "")[1] if by_dependency(run_dir) else []
+
+
 def unordered_sharing(tasks):
     """C2: two tasks with a common file need one to reach the other through Depends."""
     depends = {t["id"]: t["depends"] for t in tasks}
@@ -609,7 +618,93 @@ def being_edited(run_dir, repo_dir):
     return lines + [f"{label} is being built" for label in building]
 
 
-def check_task(run_dir, repo_dir, task_id):
+def fix_landed(history, failed_at):
+    """history is {commit: (parents, task id or None)} up to the passing run. True when a commit after failed_at is
+    for a task that had already committed by then."""
+    before, todo = set(), [failed_at]
+    while todo:
+        sha = todo.pop()
+        if sha in history and sha not in before:
+            before.add(sha)
+            todo += history[sha][0]
+    committed = {history[sha][1] for sha in before} - {None}
+    return any(task in committed for sha, (_, task) in history.items() if sha not in before)
+
+
+def task_history(run_dir, repo_dir, head, task_id):
+    """This run's commits up to head, for fix_landed; empty when they cannot be told. A commit of task_id itself,
+    or one that changes no file, keeps its place but counts for no task."""
+    base = BASE_RE.search(read(run_dir / "decisions.md") or "")
+    # head is text from a record file, which swd-test.py writes whole: nothing shorter, a branch name, say, reaches git
+    if not base or not COMMIT_ID_RE.fullmatch(base.group(1)) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head or ""):
+        return {}
+    try:
+        log = git(repo_dir, "log", "--name-only", "--format=%x00%H%x00%P%x00%s%x00", f"{base.group(1)}..{head}")
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+    history = {}
+    parts = log.split("\0")[1:]
+    for sha, parents, subject, files in zip(*[iter(parts)] * 4):
+        match = COMMIT_RE.match(subject)
+        task = match.group(1) if match and match.group(1)[0] == "T" and files.strip() else None
+        history[sha] = (parents.split(), None if task == task_id else task)
+    return history
+
+
+def rerun_problems(run_dir, repo_dir, task_id, full, unattended=None):
+    """C6: an earlier failure on the same files as the passing last full Check needs more than a second run."""
+    import run_evidence
+    last = full[-1]
+    # however far back; a record with no 'Files:' says nothing about which files it ran on
+    failures = [r for r in full[:-1] if r["files"] and r["files"] == last["files"] and not run_evidence.passed(r)]
+    # only the user can allow a rerun, and a run nobody attends has no user to write the line
+    lines = [] if unattended else (read(run_dir / "decisions.md") or "").split("\n")  # as in decision(): no hidden break
+    problems, history = [], None
+    for failed in failures:
+        beside = [name for name in failed["other"] if name in last["other"]]
+        if failed["other"] and last["other_known"] and not beside:
+            continue  # what it ran beside is gone
+        allowed = f"Rerun allowed: {failed['name'][:-len('.txt')]}, "
+        if any(line.startswith(allowed) and line[len(allowed):].strip().lower() not in PLACEHOLDERS | {""} for line in lines):
+            continue
+        if history is None:
+            history = task_history(run_dir, repo_dir, last["commit"], task_id)  # one git call, however many failures
+        if fix_landed(history, failed["commit"]):
+            continue
+        end = f"; run it again once {', '.join(beside)} are committed" if beside else ": running again does not clear a failure"
+        problems.append(f"evidence: {task_id} failed (evidence/{failed['name']}) and then passed on the same files "
+                        f"(evidence/{last['name']}){end}")
+    return problems
+
+
+def task_evidence(run_dir, repo_dir, task, unattended=None):
+    """C6, what --task asks of a run that starts by dependency: a passing full Check of the files as they are."""
+    import run_evidence
+    task_id = task["id"]
+    full = [r for r in run_evidence.records(run_dir, task_id) if r["kind"] == "full"]
+    if not full:
+        return [f"evidence: {task_id} has no full Check recorded; run swd-test.py <run> {task_id}"]
+    last = full[-1]
+    where = f"(evidence/{last['name']})"
+    problems = []
+    if not run_evidence.passed(last):
+        line = f"evidence: {task_id}'s last full Check did not pass {where}"
+        if last["other"]:
+            ids = dict.fromkeys(i for value in last["other"].values() for i in str(value).split(", ") if i)
+            line += (f"; it ran beside uncommitted changes of {', '.join(ids) or 'no task'} ({', '.join(last['other'])}): "
+                     "run it again before any fix, once they are gone")
+        problems.append(line)
+    try:
+        if run_evidence.fingerprint(repo_dir, task["files"]) != last["files"]:
+            problems.append(f"evidence: {task_id}'s files changed since its last full Check {where}")
+    except OSError as error:  # a folder or submodule under 'Files:', or no permission
+        problems.append(f"evidence: {task_id}'s files cannot be read: {error}")
+    if run_evidence.passed(last):
+        problems += rerun_problems(run_dir, repo_dir, task_id, full, unattended)
+    return problems
+
+
+def check_task(run_dir, repo_dir, task_id, unattended=None):
     """Before a returned task is reviewed: every uncommitted change must be owned, and the task's
     own changes must be ones its report claims. A change nobody claims means something wrote
     outside the process, and that is for the user to look at, not for the run to absorb."""
@@ -629,6 +724,8 @@ def check_task(run_dir, repo_dir, task_id):
             entry = line.strip().lstrip("-*").strip().strip("`")
             if entry:  # "path", or "path (what changed)"
                 claimed |= {git_path(entry), git_path(entry.split()[0].strip("`"))}
+    if by_dependency(run_dir):
+        problems += task_evidence(run_dir, repo_dir, task, unattended)
 
     owned_by_any = {name for t in tasks for name in t["files"]}
     try:
@@ -647,6 +744,8 @@ def check_commits(run_dir, repo_dir, tasks):
     """Everything is committed, and each T<n>:/W<n>: commit of this run changes only files it owns."""
     # Only this run's commits count: an earlier run in the same project has its own T1.
     base = BASE_RE.search(read(run_dir / "decisions.md") or "")
+    if base and not COMMIT_ID_RE.fullmatch(base.group(1)):
+        return [f"{repo_dir}: cannot read git history"]
     try:
         log = git(repo_dir, "log", "--name-only", "--format=%x00%s", *([f"{base.group(1)}..HEAD"] if base else []))
         uncommitted = changed_files(repo_dir)
@@ -685,6 +784,7 @@ def check_commits(run_dir, repo_dir, tasks):
 
 def check_run(run_dir, repo_dir):
     """Problems in a finished run. Includes what check_plan reports; a sealed run is not held to the Outcome rules, which --plan and --seal enforce."""
+    import run_evidence
     sealed = bool(SEAL_RE.search(read(run_dir / "decisions.md") or ""))
     problems = check_plan(run_dir, outcome=not sealed) + check_seal(run_dir)
     for name in ("requirement.md", "standards.md", "ledger.md", "decisions.md", "activity.md"):
@@ -752,24 +852,47 @@ def check_run(run_dir, repo_dir):
             codes.append(int(match.group(1)) if match else None)
         return codes
 
+    marked = by_dependency(run_dir)  # such a run's records say what kind they are and whether files moved
+
+    def green(record):  # with no 'Files:' lines, None == None would read as files that stayed still
+        return bool(record["files"]) and run_evidence.passed(record)
+
     for task in tasks:
         if task["role"] not in BUILDERS:
             continue
-        codes = exits(task["id"])
-        if 0 not in codes or not any(code not in (0, None) for code in codes[:codes.index(0)]):
+        if marked:
+            found = run_evidence.records(run_dir, task["id"])
+            full = [r for r in found if r["kind"] == "full"]
+            first = next((i for i, r in enumerate(found) if r["kind"] == "full" and green(r)), None)
+            red_first = first is not None and any(r["exit"] not in (0, None) for r in found[:first])
+            green_last = bool(full) and green(full[-1])
+        else:
+            codes = exits(task["id"])
+            red_first = 0 in codes and any(code not in (0, None) for code in codes[:codes.index(0)])
+            green_last = codes[-1:] == [0]
+        if not red_first:
             problems.append(f"evidence: {task['id']} has no failing run recorded before a passing one; "
                             "builders run their check with swd-test.py")
-        elif codes[-1] != 0:
+        elif not green_last:
             problems.append(f"evidence: {task['id']}'s last recorded run did not pass")
+
+    def passes(label):
+        if marked:
+            return [green(r) for r in run_evidence.records(run_dir, label)]
+        return [code == 0 for code in exits(label)]
+
     suites = ["final"]
-    if mode == "production":
+    if marked:
+        if passes("checkpoint"):   # none is asked for by name; T6's 'start' rules say which work one had to cover
+            suites.insert(0, "checkpoint")
+    elif mode == "production":
         waves = sorted({t["wave"] for t in tasks if t["wave"] is not None})
         suites = [f"wave-{wave}" for wave in waves[:-1]] + suites   # the last wave is covered by final
     for label in suites:
-        codes = exits(label)
-        if not codes:
+        results = passes(label)
+        if not results:
             problems.append(f"evidence: no {label} run of the test suite recorded; run swd-test.py <run> {label}")
-        elif codes[-1] != 0:
+        elif not results[-1]:
             problems.append(f"evidence: the last {label} run of the test suite did not pass")
 
     # Defects the run saw and left must be in the project's backlog, where the next run can find them.
@@ -791,7 +914,7 @@ def check_run(run_dir, repo_dir):
                 continue
             events.append((match.group(1), match.group(2) or ""))
         for task in tasks:
-            if not any(e == "dispatch" and re.search(rf"\b{task['id']}\b", d) for e, d in events):
+            if not any(e in ("dispatch", "start") and re.search(rf"\b{task['id']}\b", d) for e, d in events):
                 problems.append(f"activity.md: no dispatch line for {task['id']}")
         if not events or events[-1][0] != "done":
             problems.append("activity.md: last line must be a 'done' event")
@@ -1035,7 +1158,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--plan", action="store_true", help="check spec.md, plan.md and the Conductor line only")
     parser.add_argument("--seal", action="store_true", help="check the plan, the Plan judged line, staffing.md and, off Fable 5.2, the Fable judge's line and, in a run /swd:queue started, the judge's own verdict that the plan holds, then record the checksums of the plan and staffing.md")
-    parser.add_argument("--task", metavar="ID", help="check a returned task's changes before review")
+    parser.add_argument("--task", metavar="ID", help="check a returned task's changes before review and, in a run that starts by dependency, its recorded full Check")
     parser.add_argument("--finish", action="store_true", help="check the run was delivered and cleaned up")
     parser.add_argument("--slice", metavar="WHO", help="print one role's part of plan.md: builder:T<n>, review:T<n>, review:final or qa")
     parser.add_argument("--cap", action="store_true", help="print how many agents may work at once, from SWD_PARALLEL or total memory; needs no path")
@@ -1085,15 +1208,15 @@ def main(argv=None):
         # A plan unchanged since its last seal (one sealed before 0.18.0, say) is not held to the trust line.
         seals = SEAL_RE.findall(read(run_dir / "decisions.md") or "")
         trust = [] if seals and seals[-1] == plan_checksum(run_dir, missing="") else trust_problems(load_plan(run_dir)[0])
-        problems = (check_plan(run_dir) + schedule_problems(run_dir) + kind_problems(run_dir) + trust + check_conductor(run_dir) + check_finish_choice(run_dir)
+        problems = (check_plan(run_dir) + schedule_problems(run_dir) + rule_problems(run_dir) + kind_problems(run_dir) + trust + check_conductor(run_dir) + check_finish_choice(run_dir)
                     + check_staffing(run_dir) + check_judge(run_dir, unattended=unattended))
         if not problems:
             print(f"sealed plan.md: {seal_plan(run_dir)}")
             print(f"sealed staffing.md: {file_checksum(run_dir / 'staffing.md')}")
     elif args.task:
-        problems = unsealed + check_task(run_dir, repo_dir, args.task)
+        problems = unsealed + check_task(run_dir, repo_dir, args.task, unattended)
     elif args.plan:
-        problems = (check_plan(run_dir) + schedule_problems(run_dir) + kind_problems(run_dir)
+        problems = (check_plan(run_dir) + schedule_problems(run_dir) + rule_problems(run_dir) + kind_problems(run_dir)
                     + trust_problems(load_plan(run_dir)[0]) + check_conductor(run_dir))
         for task in load_plan(run_dir)[0] if by_dependency(run_dir) else []:
             if len(task["files"]) > FILES_WARNING:
