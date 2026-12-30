@@ -48,7 +48,8 @@ def _record(path):
         other = None
     known = isinstance(other, dict)  # a missing or damaged line must not read as "no other edits"
     code = head.get("Exit", "")
-    return {"name": path.name, "exit": int(code) if re.fullmatch(r"-?[0-9]{1,10}", code) else None,
+    return {"name": path.name, "command": head.get("Command"),
+            "exit": int(code) if re.fullmatch(r"-?[0-9]{1,10}", code) else None,
             "kind": head.get("Kind", "full"), "commit": head.get("Commit"), "files": head.get("Files"),
             "files_after": head.get("Files after"), "other": other if known else {},
             "other_known": known}

@@ -41,14 +41,14 @@ class RecordsTest(Folder):
                    "Command: x\nExit: 0\nWhen: now\nKind: focused\nFirst exit: 1\nRerun alone: exit 0, a.py\n"
                    'Commit: abc\nFiles: f1\nFiles after: f2\nOther edits: {"a.py": "T2, T5"}\n---\nout\n')
         self.assertEqual(run_evidence.records(self.root, "T1"), [{
-            "name": "T1-002.txt", "exit": 0, "kind": "focused", "commit": "abc", "files": "f1",
+            "name": "T1-002.txt", "command": "x", "exit": 0, "kind": "focused", "commit": "abc", "files": "f1",
             "files_after": "f2", "other": {"a.py": "T2, T5"}, "other_known": True}])
 
     def test_an_older_record_is_a_full_check(self):
         self.write("evidence/T1-001.txt", "Command: x\nExit: 0\nWhen: now\n---\nok\n")
         record, = run_evidence.records(self.root, "T1")
-        self.assertEqual(record, {"name": "T1-001.txt", "exit": 0, "kind": "full", "commit": None,
-                                  "files": None, "files_after": None, "other": {}, "other_known": False})
+        self.assertEqual(record, {"name": "T1-001.txt", "command": "x", "exit": 0, "kind": "full",
+                                  "commit": None, "files": None, "files_after": None, "other": {}, "other_known": False})
         self.assertTrue(run_evidence.passed(record))
 
     def test_header_words_in_the_output_are_ignored(self):
@@ -56,6 +56,15 @@ class RecordsTest(Folder):
                    "Command: x\nExit: 1\nWhen: now\n---\nExit: 0\nKind: suite\nFiles: f\n---\nCommit: c\n")
         record, = run_evidence.records(self.root, "T1")
         self.assertEqual((record["exit"], record["kind"], record["files"], record["commit"]), (1, "full", None, None))
+
+    def test_the_command_is_the_first_one_above_the_output_or_none(self):
+        for text, command in (('Command: sh -c "a: b" | tee x\nExit: 0\n---\nout\n', 'sh -c "a: b" | tee x'),
+                              ("Command: old\nCommand: new\n---\nCommand: out\n", "old"),
+                              ("Exit: 0\n---\nCommand: out\n", None), ("Command: x\nExit: 0\n", None), ("", None)):
+            with self.subTest(text):
+                self.write("evidence/T1-001.txt", text)
+                record, = run_evidence.records(self.root, "T1")
+                self.assertEqual(record["command"], command)
 
     def test_only_the_labels_own_files_by_number(self):
         for name in ("T1-10", "T1-2", "T1-999", "T1-1000", "T10-001", "T1-x-001", "T1-003.bak", "xT1-004", "T1-"):
@@ -70,6 +79,7 @@ class RecordsTest(Folder):
         self.write("evidence/T1-003.txt", "Exit: zero\n---\n")
         records = run_evidence.records(self.root, "T1")
         self.assertEqual([r["exit"] for r in records], [None, None, None])
+        self.assertEqual([r["command"] for r in records], [None, None, None])
         self.assertFalse(any(run_evidence.passed(r) for r in records))
 
     def test_no_other_edits_is_told_from_a_line_that_is_missing_or_unreadable(self):
