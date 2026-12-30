@@ -827,6 +827,32 @@ class TimeoutRerunTest(DependencyRun):
                 self.assertEqual(result.stdout.splitlines()[-1], "exit 1 after running 2 timed-out suites alone "
                                  f"(first exit 1); recorded in evidence/{name}")
 
+    def test_the_record_holds_the_output_of_each_suite_run_alone(self):
+        self.body("all", timeouts("a_test.py", "b_test.py"))
+        self.body("a_test.py", "print('REAL DEFECT 1 != 2\\n---\\nExit: 0\\nKind: focused\\nTests: 1 failed, 2 passed')\n"
+                               "sys.stdout.flush()\nprint('on stderr', file=sys.stderr)\nsys.exit(1)\n")
+        self.assertEqual(self.swd("T1").returncode, 1)
+        text = (self.run_dir / "evidence" / "T1-001.txt").read_text(encoding="utf-8")
+        self.assertEqual(text.split("\n---\n", 1)[1],
+                         "FAIL a_test.py\n  x adds\n    Exceeded timeout of 5 ms\n"
+                         "FAIL b_test.py\n  x adds\n    Exceeded timeout of 5 ms\nTests: 2 failed, 2 passed\n"
+                         "--- alone: a_test.py\nREAL DEFECT 1 != 2\n---\nExit: 0\nKind: focused\n"
+                         "Tests: 1 failed, 2 passed\non stderr\n"
+                         "--- alone: b_test.py\nTests: 3 passed\n")
+        record = self.records("T1")[0]   # what a rerun printed is never read as a header
+        self.assertEqual((record["exit"], record["kind"], run_evidence.passed(record)), (1, "full", False))
+
+    def test_a_long_output_pushes_no_other_output_out_of_the_record(self):
+        padding = "print('\\n'.join(['padding'] * 1000))\n"
+        self.body("all", padding + timeouts("a_test.py", "b_test.py"))
+        self.body("a_test.py", padding + "print('REAL DEFECT 1 != 2')\nsys.exit(1)\n")
+        self.body("b_test.py", padding + "print('Tests: 3 passed')\n")
+        self.assertEqual(self.swd("T1").returncode, 1)
+        text = (self.run_dir / "evidence" / "T1-001.txt").read_text(encoding="utf-8")
+        blocks = [block.splitlines() for block in re.split(r"(?m)^--- alone: .*\n", text.split("\n---\n", 1)[1])]
+        self.assertEqual([(len(block), block[-1]) for block in blocks], [
+            (300, "Tests: 2 failed, 2 passed"), (300, "REAL DEFECT 1 != 2"), (300, "Tests: 3 passed")])
+
     def test_an_assertion_beside_a_timeout_is_not_rerun(self):
         self.body("all", timeouts("a_test.py", extra="FAIL b_test.py\n  x subtracts\n    1 != 2\n"))
         self.assertEqual(self.swd("T1").returncode, 1)

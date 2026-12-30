@@ -39,7 +39,7 @@ import run_evidence  # noqa: E402
 from check_run import (SEAL_RE, being_edited, by_dependency, check_seal, edits, git, parallel_cap,  # noqa: E402
                        parse_ledger, parse_plan, read, work_dir)
 
-KEEP_LINES = 300        # of the output, in the record
+KEEP_LINES = 300        # of each command's output, in the record
 SHOW_LINES = 40         # of the output, printed back to whoever ran this
 TIMEOUT_SECONDS = 30 * 60
 SUITE_RE = re.compile(r"wave-\d+|checkpoint|final")
@@ -212,7 +212,7 @@ def write_record(run_dir, label, record, head, lines, reserve):
     temporary = folder / f"{label}.{os.getpid()}.tmp"
     temporary.unlink(missing_ok=True)
     with open(temporary, "x", encoding="utf-8") as f:  # 'x' never writes through a link someone left there
-        f.write("\n".join(head) + "\n---\n" + "\n".join(lines[-KEEP_LINES:]) + "\n")
+        f.write("\n".join(head) + "\n---\n" + "\n".join(lines) + "\n")
     record = record or next_record(run_dir, label, reserve)
     os.replace(temporary, record)
     return record
@@ -279,7 +279,7 @@ def main(argv):
             return 2
 
     code, stdout, stderr, killed = run_command(command, work)
-    lines = (stdout + stderr).splitlines()
+    lines = (stdout + stderr).splitlines()[-KEEP_LINES:]
     record = None
     when = datetime.datetime.now().isoformat(timespec="seconds")
     first, suites, alone, why = code, [], [], None
@@ -325,7 +325,9 @@ def main(argv):
         for number, suite in enumerate(suites, 1):
             print(f"running {suite} alone", flush=True)
             alone_code, out, err, _ = run_command(run_evidence.fill(rules["focused"], [suite]), work)
-            print("\n".join((out + err).splitlines()[-SHOW_LINES:]), flush=True)
+            alone_lines = (out + err).splitlines()[-KEEP_LINES:]  # by itself: no output pushes another's end out
+            print("\n".join(alone_lines[-SHOW_LINES:]), flush=True)
+            lines += [f"--- alone: {suite}", *alone_lines]
             result = passed_alone(alone_code, f"{out}\n{err}", rule["Passed total"])
             alone.append(f"Rerun alone: {result}, {suite}")
             failed = failed or result != "exit 0"
