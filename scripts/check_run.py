@@ -22,6 +22,7 @@ The formats checked here are documented in standards/run-folder.md.
 """
 import argparse
 import hashlib
+import itertools
 import os
 import posixpath
 import re
@@ -35,8 +36,9 @@ BUILDERS = {
     "generalist-engineer", "backend-engineer", "frontend-engineer",
     "database-engineer", "devops-engineer", "docs-writer",
 }
+AGENTS = BUILDERS | {"code-reviewer", "security-reviewer", "qa-engineer", "architect", "judge", "scout", "debugger"}
 STATUSES = {"todo", "in-progress", "in-review", "done", "blocked"}
-EVENTS = {"dispatch", "return", "verdict", "commit", "fix", "replan", "ruling", "wave-done", "blocked", "done"}
+EVENTS = {"dispatch", "return", "verdict", "commit", "fix", "replan", "ruling", "wave-done", "blocked", "done", "start", "checkpoint", "resume"}
 TASK_FIELDS = ("Role", "Wave", "Files", "Depends", "Check", "Outcome")
 MODELS = ("haiku", "sonnet", "opus", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh")
@@ -53,8 +55,15 @@ FINISHES = ("merge-push", "pr", "branch")
 CONDUCTORS = ("Fable 5.2", "Opus 5.6", "Opus 5.5")
 SEAL_RE = re.compile(r"^Plan checksum: ([0-9a-f]{64})\s*$", re.M)
 STAFFING_SEAL_RE = re.compile(r"^Staffing checksum: ([0-9a-f]{64})\s*$", re.M)
+MARKER = "by dependency"  # 'Schedule: by dependency' in plan.md's header: tasks start by dependency, not by wave
+SCHEDULE_SEAL = f"Schedule sealed: {MARKER}"
+# The schedule line counts only where --seal writes it: in its block, so a line added elsewhere changes no rules.
+MARKED_SEAL_RE = re.compile(r"^Plan checksum: [0-9a-f]{64}[ \t]*\n(?:Staffing checksum: [0-9a-f]{64}[ \t]*\n)?"
+                            rf"{SCHEDULE_SEAL}[ \t]*$", re.M)
+FILES_WARNING = 20  # --plan warns about a task that lists more files than this
 FIELD_RE = re.compile(r"^- (%s): (.*)$" % "|".join(TASK_FIELDS))
 TRUST_RE = re.compile(r"^- Trust boundary: (.*)$")
+FOCUSED_RE = re.compile(r"^- Focused command: (.*)$")
 TRUST_VALUE_RE = re.compile(r"yes \(.*\S.*\)")
 ACTIVITY_RE = re.compile(r"^- \d{2}:\d{2}:\d{2} (\S+)( .*)?$")
 COMMIT_RE = re.compile(r"^([TW]\d+):")
@@ -71,7 +80,7 @@ def parse_plan(text):
     for number, line in enumerate(text.splitlines(), 1):
         header = TASK_RE.match(line)
         if header:
-            current = {"id": header.group(1), "title": header.group(2).strip(), "trust": None}
+            current = {"id": header.group(1), "title": header.group(2).strip(), "trust": None, "focused": None}
             raw[current["id"]] = {}
             tasks.append(current)
             continue
@@ -83,6 +92,9 @@ def parse_plan(text):
         trust = TRUST_RE.match(line)
         if trust and current:
             current["trust"] = trust.group(1).strip()  # the last line counts
+        focused = FOCUSED_RE.match(line)
+        if focused and current:
+            current["focused"] = focused.group(1).strip()
         field = FIELD_RE.match(line)
         if field and current:
             raw[current["id"]][field.group(1)] = field.group(2).strip()
@@ -321,6 +333,55 @@ def load_plan(run_dir):
     return parse_plan(text) if text is not None else ([], [])
 
 
+def schedule_lines(run_dir):
+    """The values of the 'Schedule:' lines above plan.md's first '## ' heading."""
+    header = re.split(r"^## ", read(run_dir / "plan.md") or "", maxsplit=1, flags=re.M)[0]
+    return [value.strip() for value in re.findall(r"^Schedule:(.*)$", header, re.M)]
+
+
+def by_dependency(run_dir):
+    """Whether this run's tasks start by dependency. The seal's copy of the marker decides once there is a seal."""
+    decisions = read(run_dir / "decisions.md") or ""
+    if SEAL_RE.search(decisions):
+        return bool(MARKED_SEAL_RE.search(decisions))
+    return MARKER in schedule_lines(run_dir)
+
+
+def schedule_problems(run_dir):
+    """The marker rules of --plan and --seal: a new run needs it, and no amendment changes a sealed run's rules."""
+    lines = schedule_lines(run_dir)
+    if SEAL_RE.search(read(run_dir / "decisions.md") or "") and not by_dependency(run_dir):
+        return ["plan.md: this run was sealed under the wave rules and keeps them; remove the 'Schedule:' line"] if lines else []
+    if lines == [MARKER]:
+        return []
+    return [f"plan.md: needs exactly one line 'Schedule: {MARKER}' above its first '## ' heading"]
+
+
+def unordered_sharing(tasks):
+    """C2: two tasks with a common file need one to reach the other through Depends."""
+    depends = {t["id"]: t["depends"] for t in tasks}
+    reached = {}
+
+    def reaches(start, goal):
+        if start not in reached:
+            seen, todo = set(), [start]
+            while todo:
+                for dep in depends.get(todo.pop(), ()):
+                    if dep not in seen:
+                        seen.add(dep)
+                        todo.append(dep)
+            reached[start] = seen
+        return goal in reached[start]
+
+    owners = {}  # file -> {task id: None}, in plan order
+    for task in tasks:
+        for name in task["files"]:
+            owners.setdefault(name, {})[task["id"]] = None
+    return [f"plan.md: {first} and {second} both own {name} and neither depends on the other; say in Depends which goes first"
+            for name, ids in owners.items() for first, second in itertools.combinations(ids, 2)
+            if not (reaches(first, second) or reaches(second, first))]
+
+
 def check_plan(run_dir, outcome=True):
     """Problems in spec.md and plan.md. Run before the approval gate.
 
@@ -374,6 +435,7 @@ def check_plan(run_dir, outcome=True):
         if task["role"] and task["role"] not in BUILDERS:
             problems.append(f"plan.md: {task['id']} Role '{task['role']}' is not a builder role")
 
+    marked = by_dependency(run_dir)
     owners = {}  # (wave, file) -> first task id that owns it
     for task in tasks:
         for dep in task["depends"]:
@@ -382,10 +444,12 @@ def check_plan(run_dir, outcome=True):
                 problems.append(f"plan.md: {task['id']} depends on {dep}, which does not exist")
             elif None not in (task["wave"], other["wave"]) and other["wave"] >= task["wave"]:
                 problems.append(f"plan.md: {task['id']} depends on {dep}, which is not in an earlier wave")
-        for name in task["files"]:
+        for name in () if marked else task["files"]:
             first = owners.setdefault((task["wave"], name), task["id"])
             if first != task["id"]:
                 problems.append(f"plan.md: {first} and {task['id']} both own {name} in wave {task['wave']}")
+    if marked:
+        problems += unordered_sharing(tasks)
     return problems
 
 
@@ -438,10 +502,13 @@ def plan_checksum(run_dir, missing=None):
 def seal_plan(run_dir):
     """Record the checksums of plan.md and (when it exists) staffing.md in decisions.md. Done at the gate, and again after an approved re-plan or a staffing change."""
     checksum = plan_checksum(run_dir)
+    marked = by_dependency(run_dir)  # before the checksum is written: a first seal reads the header
     before = read(run_dir / "decisions.md") or ""
     text = f"Plan checksum: {checksum}\n"
     if (run_dir / "staffing.md").is_file():
         text += f"Staffing checksum: {file_checksum(run_dir / 'staffing.md')}\n"
+    if marked:
+        text += SCHEDULE_SEAL + "\n"
     with open(run_dir / "decisions.md", "a", encoding="utf-8") as f:
         # A last line with no newline would swallow the checksum, and the seal would never be read back.
         f.write(("" if before.endswith("\n") or not before else "\n") + text)
@@ -472,14 +539,74 @@ def check_seal(run_dir):
     return problems
 
 
-def changed_files(repo_dir):
+def changed_files(repo_dir, *options):
     """Uncommitted paths in the working copy, outside the run folder."""
     names = []
-    for line in git(repo_dir, "status", "--porcelain", "--untracked-files=all").splitlines():
+    for line in git(repo_dir, "status", "--porcelain", "--untracked-files=all", *options).splitlines():
         name = line[3:].split(" -> ")[-1].strip('"')
         if not name.startswith(".swd/"):
             names.append(name)
     return names
+
+
+def activity(run_dir):
+    """activity.md's well-formed lines as (event, words of the detail)."""
+    matches = map(ACTIVITY_RE.match, (read(run_dir / "activity.md") or "").split("\n"))  # as in decision(): no hidden break
+    return [(m.group(1), [w for w in re.split(r"[\s,]+", m.group(2) or "") if w]) for m in matches if m]
+
+
+def starts(run_dir, task_id):
+    """How many times task_id was started: its 'start' lines."""
+    return sum(event == "start" and words[:1] == [task_id] for event, words in activity(run_dir))
+
+
+def open_agents(run_dir):
+    """(label, agent) for every agent dispatched or started and not yet back, in order of opening."""
+    opened = {}  # an ordered set
+    for event, words in activity(run_dir):
+        if event == "resume":
+            opened.clear()
+        if event not in ("start", "dispatch", "return", "verdict") or not words:
+            continue
+        label, named = words[0], []
+        for word in words if words[0] in AGENTS else words[1:]:
+            if word in AGENTS:
+                named.append(word)
+            elif word != "and":
+                break
+        if event in ("start", "dispatch"):
+            for agent in named or (["agent"] if event == "dispatch" else []):
+                opened[label, agent] = None
+        else:
+            for pair in [p for p in opened if p[0] == label and (p[1] in named if named else p[1] in BUILDERS | {"agent"})]:
+                del opened[pair]
+    return list(opened)
+
+
+def edits(run_dir, repo_dir, tasks, rows):
+    """{uncommitted file: ids of the tasks that hold it}: its started, unfinished owners, else all its owners.
+    Raises when git cannot be read."""
+    started = {words[0] for event, words in activity(run_dir) if event == "start" and words}
+    started |= {task_id for task_id, row in rows.items() if row["attempts"] > 0}
+    started -= {task_id for task_id, row in rows.items() if row["status"] == "done"}
+    owners = {}
+    for task in tasks:
+        for name in dict.fromkeys(task["files"]):
+            owners.setdefault(name, []).append(task["id"])
+    return {name: [i for i in owners.get(name, []) if i in started] or owners.get(name, [])
+            for name in changed_files(repo_dir, "--no-renames")}  # a rename also touches its old path
+
+
+def being_edited(run_dir, repo_dir):
+    """What is being edited now, one line each; empty when nothing is."""
+    rows = parse_ledger(read(run_dir / "ledger.md") or "")[0]
+    try:
+        held = edits(run_dir, repo_dir, load_plan(run_dir)[0], rows)
+    except (OSError, subprocess.CalledProcessError):
+        return [f"{repo_dir}: cannot read git status"]  # not empty: unknown is not 'nothing'
+    lines = [f"{name} has uncommitted changes ({', '.join(ids) or 'no task'})" for name, ids in held.items()]
+    building = dict.fromkeys(label for label, agent in open_agents(run_dir) if agent in BUILDERS)
+    return lines + [f"{label} is being built" for label in building]
 
 
 def check_task(run_dir, repo_dir, task_id):
@@ -533,6 +660,7 @@ def check_commits(run_dir, repo_dir, tasks):
     for task in tasks:
         by_wave.setdefault(f"W{task['wave']}", set()).update(task["files"])
 
+    marked = by_dependency(run_dir)
     for entry in log.split("\0")[1:]:
         lines = [l for l in entry.splitlines() if l.strip()]
         if not lines:
@@ -542,6 +670,9 @@ def check_commits(run_dir, repo_dir, tasks):
         if not match:
             continue
         key = match.group(1)
+        if marked and key.startswith("W"):
+            problems.append(f"commit '{subject}': this run commits per task, as 'T<n>: <title>'")
+            continue
         owned = by_task.get(key) if key.startswith("T") else by_wave.get(key)
         if owned is None:
             problems.append(f"commit '{subject}': {key} is not in plan.md")
@@ -954,7 +1085,7 @@ def main(argv=None):
         # A plan unchanged since its last seal (one sealed before 0.18.0, say) is not held to the trust line.
         seals = SEAL_RE.findall(read(run_dir / "decisions.md") or "")
         trust = [] if seals and seals[-1] == plan_checksum(run_dir, missing="") else trust_problems(load_plan(run_dir)[0])
-        problems = (check_plan(run_dir) + kind_problems(run_dir) + trust + check_conductor(run_dir) + check_finish_choice(run_dir)
+        problems = (check_plan(run_dir) + schedule_problems(run_dir) + kind_problems(run_dir) + trust + check_conductor(run_dir) + check_finish_choice(run_dir)
                     + check_staffing(run_dir) + check_judge(run_dir, unattended=unattended))
         if not problems:
             print(f"sealed plan.md: {seal_plan(run_dir)}")
@@ -962,7 +1093,12 @@ def main(argv=None):
     elif args.task:
         problems = unsealed + check_task(run_dir, repo_dir, args.task)
     elif args.plan:
-        problems = check_plan(run_dir) + kind_problems(run_dir) + trust_problems(load_plan(run_dir)[0]) + check_conductor(run_dir)
+        problems = (check_plan(run_dir) + schedule_problems(run_dir) + kind_problems(run_dir)
+                    + trust_problems(load_plan(run_dir)[0]) + check_conductor(run_dir))
+        for task in load_plan(run_dir)[0] if by_dependency(run_dir) else []:
+            if len(task["files"]) > FILES_WARNING:
+                print(f"warning: plan.md: {task['id']} lists {len(task['files'])} files; split it if it holds independent changes",
+                      file=sys.stderr)
         size = (run_dir / "context.md").stat().st_size if (run_dir / "context.md").is_file() else 0
         if size > CONTEXT_LIMIT:
             problems.append(f"context.md: {size} bytes, over the limit of {CONTEXT_LIMIT}; send the scout back to shorten it")

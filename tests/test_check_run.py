@@ -133,8 +133,18 @@ def empty_part(text, part):
     return head + f"## {part}\n\n" + (("## " + rest.split("\n## ", 1)[1]) if "\n## " in rest else "")
 
 
-def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None):
-    """A valid run in a fresh git repo: two tasks in two waves, or just T1 when single. Returns (repo, run)."""
+MARKER = "Schedule: by dependency\n"
+
+
+def mark(text):
+    """A plan with the marker in its header."""
+    return text.replace("# Plan\n", "# Plan\n\n" + MARKER, 1)
+
+
+def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None, marked=False):
+    """A valid run in a fresh git repo: two tasks in two waves, or just T1 when single. Returns (repo, run).
+
+    marked=True is a run that starts by dependency; without it, a run as 0.22.0 made them."""
     repo = Path(tmp)
     run = repo / ".swd" / "runs" / "2026-11-12-demo"
     (run / "reports").mkdir(parents=True)
@@ -144,7 +154,8 @@ def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None
     if diagnosis is not None:
         (run / "diagnosis.md").write_text(diagnosis, encoding="utf-8")
     (run / "standards.md").write_text("standards\n", encoding="utf-8")
-    (run / "plan.md").write_text(PLAN.split("### T2")[0] if single else PLAN, encoding="utf-8")
+    plan = PLAN.split("### T2")[0] if single else PLAN
+    (run / "plan.md").write_text(mark(plan) if marked else plan, encoding="utf-8")
     (run / "ledger.md").write_text(LEDGER.split("| T2")[0] if single else LEDGER, encoding="utf-8")
     (run / "decisions.md").write_text("None.\n", encoding="utf-8")
     (run / "activity.md").write_text(ACTIVITY.replace("- 10:06:00 dispatch T2 backend-engineer\n", "") if single else ACTIVITY, encoding="utf-8")
@@ -183,9 +194,9 @@ def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None
             commit(repo, "T2: Second thing", ["b.py"])
     else:
         (run / "reports" / "final-code-reviewer.md").write_text(CHECKER_REPORT, encoding="utf-8")
-        commit(repo, "W1: first wave", ["a.py", "tests/test_a.py"])
+        commit(repo, "T1: First thing" if marked else "W1: first wave", ["a.py", "tests/test_a.py"])
         if not single:
-            commit(repo, "W2: second wave", ["b.py"])
+            commit(repo, "T2: Second thing" if marked else "W2: second wave", ["b.py"])
     return repo, run
 
 
@@ -429,7 +440,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual(self.cr.check_task(run, repo, "T1"), [])
 
     def test_cli_seal_and_task(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         sealed = self.cli("--seal", str(run))
         self.assertEqual(sealed.returncode, 0, sealed.stdout)
         self.assertIn("Plan checksum: ", (run / "decisions.md").read_text(encoding="utf-8"))
@@ -591,7 +602,7 @@ class CheckRunTest(unittest.TestCase):
                 self.assertProblem(self.cr.check_staffing(run), "Plan judged")
 
     def test_a_judgement_before_the_last_seal_is_stale(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
         replace(run / "plan.md", "First thing", "First thing, amended")
         refused = self.cli("--seal", str(run))
@@ -606,7 +617,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual((run / "decisions.md").read_text(encoding="utf-8").count("Plan checksum: "), 2)
 
     def test_seal_is_readable_when_decisions_has_no_trailing_newline(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         decisions = run / "decisions.md"
         decisions.write_text(decisions.read_text(encoding="utf-8").rstrip("\n"), encoding="utf-8")
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
@@ -626,7 +637,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual(self.cr.check_plan(run), ["plan.md: T2 is missing '- Outcome:'"])
 
     def test_cli_plan_reports_both_outcome_problems_and_passes_when_present(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         good = (run / "plan.md").read_text(encoding="utf-8")
         replace(run / "plan.md", "## Outcome\n$ python3 -m unittest\nOK\n\n", "")
         replace(run / "plan.md", "- Outcome: b.py exists\n", "")
@@ -640,7 +651,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual((ok.returncode, ok.stdout), (0, ""))
 
     def test_seal_needs_plan_judged_and_staffing(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         replace(run / "decisions.md", "Plan judged: the outcome meets the criteria.\n", "")
         (run / "staffing.md").unlink()
         refused = self.cli("--seal", str(run))
@@ -687,7 +698,7 @@ class CheckRunTest(unittest.TestCase):
                  ("quick", True, ["staffing.md: no row for final"])]
         for mode, single, expected in cases:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp, mode=mode if mode != "quick" else "prototype", single=single)
+                repo, run = make_run(tmp, mode=mode if mode != "quick" else "prototype", single=single, marked=True)
                 if mode == "quick":
                     replace(run / "spec.md", "Mode: prototype", "Mode: quick")
                 self.staffing(run, review=None, final=None)
@@ -698,7 +709,7 @@ class CheckRunTest(unittest.TestCase):
                 self.assertNotIn("Plan checksum: ", (run / "decisions.md").read_text(encoding="utf-8"))
 
     def test_a_checker_may_not_rank_below_a_builder(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.staffing(run, review="haiku", final="haiku")
         refused = self.cli("--seal", str(run))
         self.assertEqual((refused.returncode, refused.stdout.splitlines()), (1, [
@@ -726,13 +737,13 @@ class CheckRunTest(unittest.TestCase):
             "staffing.md line 7: Model must be one of haiku, sonnet, opus, fable, got 'gpt'"])
 
     def test_a_staffing_change_after_the_seal_is_reported_until_sealed_again(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         sealed = self.cli("--seal", str(run))
         self.assertEqual(sealed.returncode, 0, sealed.stdout)
         lines = sealed.stdout.splitlines()
         self.assertEqual([l.split(":")[0] for l in lines], ["sealed plan.md", "sealed staffing.md"])
-        tail = (run / "decisions.md").read_text(encoding="utf-8").splitlines()[-2:]
-        self.assertEqual([l.split(":")[0] for l in tail], ["Plan checksum", "Staffing checksum"])
+        tail = (run / "decisions.md").read_text(encoding="utf-8").splitlines()[-3:]
+        self.assertEqual([l.split(":")[0] for l in tail], ["Plan checksum", "Staffing checksum", "Schedule sealed"])
         message = "staffing.md: changed since it was sealed; only the principal changes it, and seals the run again"
         replace(run / "staffing.md", "| T1 | generalist-engineer | opus | medium |", "| T1 | generalist-engineer | opus | high |")
         for args in (("--task", "T1", str(run)), (str(run),)):
@@ -750,7 +761,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertProblem(self.cr.check_seal(run), "staffing.md", "changed since it was sealed")
 
     def test_an_amended_plan_is_still_refused_without_a_new_judgement(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
         replace(run / "plan.md", "First thing", "First thing, amended")
         replace(run / "staffing.md", "| T1 | generalist-engineer | opus | medium |", "| T1 | generalist-engineer | opus | high |")
@@ -824,7 +835,7 @@ class CheckRunTest(unittest.TestCase):
                 "   " + sep, sep + "  ", "| - - - | --- | --- | --- | --- |", "|---|---|---|---|"]
         rows = STAFFING.split(sep + "\n")[1]
         tables = [(h, sep) for h in headers] + [(header, s) for s in seps]
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         for h, s in tables:
             with self.subTest(header=h, separator=s):
                 (run / "staffing.md").write_text(f"# Staffing\n\n{h}\n{s}\n{rows}", encoding="utf-8")
@@ -853,12 +864,12 @@ class CheckRunTest(unittest.TestCase):
             "staffing.md line 7: the review row is on sonnet, below T1 on opus; a checker's model may not rank below any builder's"])
 
     def test_the_staffing_checksum_follows_on_its_own_line_without_a_trailing_newline(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         decisions = run / "decisions.md"
         decisions.write_text(decisions.read_text(encoding="utf-8").rstrip("\n"), encoding="utf-8")
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
-        tail = decisions.read_text(encoding="utf-8").splitlines()[-2:]
-        self.assertEqual([l.split(":")[0] for l in tail], ["Plan checksum", "Staffing checksum"])
+        tail = decisions.read_text(encoding="utf-8").splitlines()[-3:]
+        self.assertEqual([l.split(":")[0] for l in tail], ["Plan checksum", "Staffing checksum", "Schedule sealed"])
         self.assertEqual(self.cr.check_seal(run), [])
 
     def test_a_run_sealed_before_the_staffing_checksum_compares_nothing_for_task(self):
@@ -887,7 +898,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertProblem(self.cr.check_staffing(run), "Plan judged")
 
     def test_seal_succeeds_with_judgement_and_full_staffing(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.assertEqual(self.cr.check_staffing(run), [])
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
 
@@ -994,7 +1005,7 @@ class CheckRunTest(unittest.TestCase):
                                         ("no", "yes", [self.bad("T2", "yes")]),
                                         (None, "No", [self.MISSING, self.bad("T2", "No")])):
             with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.set_trust(run, first, second)
                 plan = self.cli("--plan", str(run))
                 self.assertEqual((plan.returncode, plan.stdout.splitlines()), (1, expected))
@@ -1005,17 +1016,17 @@ class CheckRunTest(unittest.TestCase):
                 self.assertNotIn("Plan checksum: ", before)
 
     def test_plan_and_seal_accept_the_line_on_every_task(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.set_trust(run, "no", "yes (opens a socket)")
         self.assertEqual((self.cli("--plan", str(run)).returncode, self.cli("--plan", str(run)).stdout), (0, ""))
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
 
     def test_plan_with_and_without_design_references_checks_clean(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.assertNotIn("Design reference", (run / "plan.md").read_text(encoding="utf-8"))
         plain = self.cli("--plan", str(run))
         self.assertEqual((plain.returncode, plain.stdout), (0, ""))
-        (run / "plan.md").write_text(DESIGN_PLAN, encoding="utf-8")
+        (run / "plan.md").write_text(mark(DESIGN_PLAN), encoding="utf-8")
         design = self.cli("--plan", str(run))
         self.assertEqual((design.returncode, design.stdout), (0, ""))
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
@@ -1082,7 +1093,7 @@ class CheckRunTest(unittest.TestCase):
     def test_kind_change_and_a_full_bug_diagnosis_are_accepted(self):
         for kind, diagnosis in (("change", None), ("bug", DIAGNOSIS), ("change", DIAGNOSIS)):
             with self.subTest(kind=kind, diagnosis=diagnosis is not None), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp, kind=kind, diagnosis=diagnosis)
+                repo, run = make_run(tmp, kind=kind, diagnosis=diagnosis, marked=True)
                 self.assertPlanAndSeal(run, [])
                 self.assertIn("Plan checksum: ", (run / "decisions.md").read_text(encoding="utf-8"))
 
@@ -1091,14 +1102,14 @@ class CheckRunTest(unittest.TestCase):
                                ("", "spec.md: 'Kind:' must be 'bug' or 'change', got ''"),
                                ("Bug", "spec.md: 'Kind:' must be 'bug' or 'change', got 'Bug'")):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp, kind=kind)
+                repo, run = make_run(tmp, kind=kind, marked=True)
                 self.assertPlanAndSeal(run, [expected])
 
     def test_two_or_more_kind_lines_are_refused_whatever_they_say(self):
         for kind, n in (("bug\n\nKind: change", 2), ("change\n\nKind: bug", 2), ("change\n\nKind: change", 2),
                         ("bug\n\nKind: bug", 2), ("fix\n\nKind: change", 2), ("bug\nKind: change\nKind: change", 3)):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp, kind=kind, diagnosis=DIAGNOSIS)
+                repo, run = make_run(tmp, kind=kind, diagnosis=DIAGNOSIS, marked=True)
                 self.assertPlanAndSeal(run, [f"spec.md: needs exactly one line 'Kind: bug' or 'Kind: change', found {n}"])
 
     def two_reproduced(self, n):
@@ -1109,12 +1120,12 @@ class CheckRunTest(unittest.TestCase):
         for text, n in ((no + "Reproduced: yes\n", 2), (DIAGNOSIS + "Reproduced: no\n", 2), (DIAGNOSIS + "Reproduced: yes\n", 2),
                         (no + "Reproduced: no\n", 2), (no + "Reproduced: yes\nReproduced: yes\n", 3)):
             with self.subTest(text=text[-40:]), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp, kind="bug", diagnosis=text)
+                repo, run = make_run(tmp, kind="bug", diagnosis=text, marked=True)
                 self.assertPlanAndSeal(run, [self.two_reproduced(n)])
 
     def test_two_reproduced_lines_and_a_missing_part_list_the_part_after(self):
         text = DIAGNOSIS.replace("Reproduced: yes", "Reproduced: no").replace("## Ruled out", "## Notes") + "Reproduced: yes\n"
-        repo, run = make_run(self.tmp, kind="bug", diagnosis=text)
+        repo, run = make_run(self.tmp, kind="bug", diagnosis=text, marked=True)
         self.assertPlanAndSeal(run, [self.two_reproduced(2), self.part_missing("Ruled out")])
 
     ISSUE = "Reproduced: yes\n\n## Root cause\nx\n\n## Ruled out\nx\n\n## Failing test\nx\n"
@@ -1133,17 +1144,17 @@ class CheckRunTest(unittest.TestCase):
         }
         for name, (text, expected) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp, kind="bug", diagnosis=text)
+                repo, run = make_run(tmp, kind="bug", diagnosis=text, marked=True)
                 self.assertPlanAndSeal(run, expected)
 
     def test_a_part_heading_given_twice_is_refused_in_its_place(self):
         for part in self.PARTS:
             for heading in (f"## {part}", f"## {part}  \t"):
                 with self.subTest(part=part, heading=heading), tempfile.TemporaryDirectory() as tmp:
-                    repo, run = make_run(tmp, kind="bug", diagnosis=DIAGNOSIS + f"{heading}\nquoted from the report\n")
+                    repo, run = make_run(tmp, kind="bug", diagnosis=DIAGNOSIS + f"{heading}\nquoted from the report\n", marked=True)
                     self.assertPlanAndSeal(run, [f"diagnosis.md: '## {part}' appears 2 times; it must appear once"])
         text = DIAGNOSIS.replace("## Reproduction", "## A") + "## Ruled out\nx\n## Ruled out\nx\n## Root cause\n\n"
-        repo, run = make_run(self.tmp, kind="bug", diagnosis=text)
+        repo, run = make_run(self.tmp, kind="bug", diagnosis=text, marked=True)
         self.assertPlanAndSeal(run, [self.part_missing("Reproduction"), "diagnosis.md: '## Root cause' appears 2 times; it must appear once",
                                      "diagnosis.md: '## Ruled out' appears 3 times; it must appear once"])
 
@@ -1162,7 +1173,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual(problems[0], self.NO_REPRODUCED_LINE)
 
     def test_a_bug_run_without_diagnosis_is_refused(self):
-        repo, run = make_run(self.tmp, kind="bug")
+        repo, run = make_run(self.tmp, kind="bug", marked=True)
         self.assertPlanAndSeal(run, [self.NO_DIAGNOSIS])
 
     def test_each_part_missing_or_empty_is_refused(self):
@@ -1170,35 +1181,35 @@ class CheckRunTest(unittest.TestCase):
             for how, text in (("renamed", DIAGNOSIS.replace(f"## {part}", "## Notes")), ("empty", empty_part(DIAGNOSIS, part)),
                               ("placeholder", empty_part(DIAGNOSIS, part).replace(f"## {part}\n\n", f"## {part}\nTBD\n\n"))):
                 with self.subTest(part=part, how=how), tempfile.TemporaryDirectory() as tmp:
-                    repo, run = make_run(tmp, kind="bug", diagnosis=text)
+                    repo, run = make_run(tmp, kind="bug", diagnosis=text, marked=True)
                     self.assertPlanAndSeal(run, [self.part_missing(part)])
 
     def test_missing_parts_are_listed_in_part_order(self):
         text = DIAGNOSIS.replace("## Failing test", "## A").replace("## Reproduction", "## B")
-        repo, run = make_run(self.tmp, kind="bug", diagnosis=text)
+        repo, run = make_run(self.tmp, kind="bug", diagnosis=text, marked=True)
         self.assertPlanAndSeal(run, [self.part_missing("Reproduction"), self.part_missing("Failing test")])
 
     def test_not_reproduced_prints_that_line_alone(self):
         text = DIAGNOSIS.replace("Reproduced: yes", "Reproduced: no")
         for body in (text, "Reproduced: no\n"):  # even with every part missing
             with self.subTest(body=body[:20]), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp, kind="bug", diagnosis=body)
+                repo, run = make_run(tmp, kind="bug", diagnosis=body, marked=True)
                 self.assertPlanAndSeal(run, [self.NOT_REPRODUCED])
 
     def test_a_bad_or_missing_reproduced_line_prints_it_and_every_part(self):
         parts = [self.part_missing(p) for p in self.PARTS]
         for body in ("# D\n", "# D\n\nReproduced: maybe\n", "# D\n\nReproduced:\n", "# D\n\nreproduced: yes\n"):
             with self.subTest(body=body), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp, kind="bug", diagnosis=body)
+                repo, run = make_run(tmp, kind="bug", diagnosis=body, marked=True)
                 self.assertPlanAndSeal(run, [self.NO_REPRODUCED_LINE] + parts)
 
     def test_a_reproduced_line_inside_quoted_output_is_not_read(self):
         text = DIAGNOSIS.replace("Reproduced: yes", "Reproduced: no").replace("    200.0\n", "    Reproduced: yes\n    ## Root cause\n")
-        repo, run = make_run(self.tmp, kind="bug", diagnosis=text)
+        repo, run = make_run(self.tmp, kind="bug", diagnosis=text, marked=True)
         self.assertPlanAndSeal(run, [self.NOT_REPRODUCED])
 
     def test_an_unchanged_sealed_plan_is_still_held_to_the_kind_line(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
         replace(run / "spec.md", "Kind: change\n\n", "")
         refused = self.cli("--seal", str(run))
@@ -1304,7 +1315,7 @@ class CheckRunTest(unittest.TestCase):
                  "Sonnet 5.6": "Conductor: Sonnet 5.6\n"}
         for name, line in lines.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 replace(run / "decisions.md", "Conductor: Fable 5.2\n", line)
                 plan = self.cli("--plan", str(run))
                 self.assertEqual((plan.returncode, plan.stdout.splitlines()), (1, [self.CONDUCTOR]))
@@ -1314,7 +1325,7 @@ class CheckRunTest(unittest.TestCase):
                 self.assertEqual((seal.returncode, seal.stdout.splitlines()), (1, [self.CONDUCTOR]))
 
     def test_plan_accepts_each_conductor(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         for value in ("Fable 5.2", "Opus 5.6", "Opus 5.5"):
             with self.subTest(value):
                 (run / "decisions.md").write_text(
@@ -1326,7 +1337,7 @@ class CheckRunTest(unittest.TestCase):
 
     @on_either_opus
     def test_the_last_conductor_line_counts(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.append(run, "Conductor: Sonnet 5.5\n")
         self.assertEqual(self.cli("--plan", str(run)).stdout.splitlines(), [self.CONDUCTOR])
         self.append(run, f"Conductor: {self.opus}\n")
@@ -1337,7 +1348,7 @@ class CheckRunTest(unittest.TestCase):
 
     @on_either_opus
     def test_seal_on_opus_needs_the_judge(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.on_opus(run)
         refused = self.cli("--seal", str(run))
         self.assertEqual((refused.returncode, refused.stdout.splitlines()), (1, [self.judge_message()]))
@@ -1348,7 +1359,7 @@ class CheckRunTest(unittest.TestCase):
         for line in ("Judge plan: the plan holds (reports/judge-1.md)\n",
                      "Judge unreachable: Agent terminated early due to an API error\n"):
             with self.subTest(line), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.append(run, line)
                 sealed = self.cli("--seal", str(run))
@@ -1362,7 +1373,7 @@ class CheckRunTest(unittest.TestCase):
                      "Judge ruling: the ruling holds (reports/judge-1.md)\n",
                      "Judge overruled: reports/judge-1.md, because the spec says so\n"):
             with self.subTest(line), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.append(run, line)
                 refused = self.cli("--seal", str(run))
@@ -1375,21 +1386,21 @@ class CheckRunTest(unittest.TestCase):
         for sep in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " "):
             for hidden in ("Judge plan: the plan holds (reports/judge-1.md)", "Judge unreachable: quota"):
                 with self.subTest(sep=repr(sep), hidden=hidden), tempfile.TemporaryDirectory() as tmp:
-                    repo, run = make_run(tmp)
+                    repo, run = make_run(tmp, marked=True)
                     self.on_opus(run)
                     self.append(run, f"- Ruling: kept the plan.{sep}{hidden}\n")
                     refused = self.cli("--seal", str(run))
                     self.assertEqual((refused.returncode, refused.stdout.splitlines()), (1, [self.judge_message()]))
                     self.assertEqual(self.seals(run), 0)
             with self.subTest(sep=repr(sep), hidden="Plan checksum:"), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.append(run, f"- note{sep}Plan checksum: {self.cr.plan_checksum(run, missing='')}\n")
                 self.assertEqual(self.cr.check_judge(run), [self.judge_message()])
 
     @on_either_opus
     def test_a_judge_line_before_the_last_seal_does_not_cover_an_amended_plan(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.on_opus(run)
         self.append(run, "Judge plan: the plan holds (reports/judge-1.md)\n")
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
@@ -1404,7 +1415,7 @@ class CheckRunTest(unittest.TestCase):
 
     @on_either_opus
     def test_a_staffing_change_alone_reseals_on_opus_without_a_new_judge_line(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.on_opus(run)
         self.append(run, "Judge plan: the plan holds (reports/judge-1.md)\n")
         self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
@@ -1414,14 +1425,14 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual(self.seals(run), 2)
 
     def test_fable_seals_without_a_judge_line(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.assertEqual(self.cr.check_judge(run), [])
         sealed = self.cli("--seal", str(run))
         self.assertEqual(sealed.returncode, 0, sealed.stdout)
         self.assertNotIn("Judge", (run / "decisions.md").read_text(encoding="utf-8"))
 
     def test_seal_reports_a_missing_conductor_and_an_unknown_one(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         replace(run / "decisions.md", "Conductor: Fable 5.2\n", "")
         refused = self.cli("--seal", str(run))
         self.assertEqual((refused.returncode, refused.stdout.splitlines()), (1, [self.CONDUCTOR]))
@@ -1476,7 +1487,7 @@ class CheckRunTest(unittest.TestCase):
 
     @on_either_opus
     def test_unattended_seal_on_opus_refuses_judge_unreachable(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.on_opus(run)
         self.append(run, "Judge unreachable: Agent terminated early due to an API error\n")
         self.assertSealRefused(run, "opus", self.UNATTENDED)
@@ -1484,7 +1495,7 @@ class CheckRunTest(unittest.TestCase):
 
     @on_either_opus
     def test_unattended_seal_on_opus_with_no_judge_line_gives_only_the_unattended_line(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.on_opus(run)
         self.assertSealRefused(run, "opus", self.UNATTENDED)
 
@@ -1504,7 +1515,7 @@ class CheckRunTest(unittest.TestCase):
                     "Judge plan: the plan holds (reports/judge-1.md)\n", amend, then)
         for name, (first, amend, then) in refused.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.append(run, first)
                 if amend:
@@ -1518,7 +1529,7 @@ class CheckRunTest(unittest.TestCase):
                                                        "Judge ruling: keep T2 (reports/judge-2.md)\n"}
         for name, lines in sealed.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.append(run, lines)
                 self.assertSeals(run, "opus")
@@ -1529,14 +1540,14 @@ class CheckRunTest(unittest.TestCase):
                         "the plan holds, mostly", "The plan holds", "the plan holds (reports/judge-1.md) mostly",
                         "the plan holds (judge-1.md)"):
             with self.subTest(verdict), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.append(run, f"Judge plan: {verdict}\n")
                 self.assertSealRefused(run, "opus", self.NOT_HOLDING)
                 self.assertSeals(run)   # attended, the conductor may overrule it, as in 0.10.0
         for verdict in ("the plan holds", "the plan holds.", "the plan holds (reports/judge-3.md)", "  the plan holds  "):
             with self.subTest(verdict), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.append(run, f"Judge plan: {verdict}\n")
                 self.assertSeals(run, "opus")
@@ -1545,14 +1556,14 @@ class CheckRunTest(unittest.TestCase):
     def test_unattended_a_placeholder_judge_plan_does_not_count(self):
         for line in ("Judge plan: TODO\n", "Judge plan:\n", "Judge plan:   n/a\n"):
             with self.subTest(line), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.append(run, line)
                 self.assertSealRefused(run, "opus", self.UNATTENDED)
 
     @on_either_opus
     def test_unattended_a_judge_plan_before_the_last_seal_does_not_cover_an_amended_plan(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.on_opus(run)
         self.append(run, "Judge plan: the plan holds (reports/judge-1.md)\n")
         self.assertSeals(run, "opus")
@@ -1566,7 +1577,7 @@ class CheckRunTest(unittest.TestCase):
 
     @on_either_opus
     def test_unattended_a_staffing_change_alone_reseals_without_a_new_judge_line(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         self.on_opus(run)
         self.assertSealRefused(run, "opus", self.UNATTENDED)
         self.append(run, "Judge plan: the plan holds (reports/judge-1.md)\n")
@@ -1578,7 +1589,7 @@ class CheckRunTest(unittest.TestCase):
 
     @on_either_opus
     def test_unattended_the_model_comes_from_the_queue_not_the_conductor_line(self):
-        repo, run = make_run(self.tmp)   # <r7>: <r1> with a later 'Conductor: Fable 5.2' line
+        repo, run = make_run(self.tmp, marked=True)   # <r7>: <r1> with a later 'Conductor: Fable 5.2' line
         self.on_opus(run)
         self.append(run, "Judge unreachable: Agent terminated early due to an API error\nConductor: Fable 5.2\n")
         for value in ("opus", "1"):
@@ -1586,23 +1597,23 @@ class CheckRunTest(unittest.TestCase):
                 self.assertSealRefused(run, value, self.UNATTENDED)
         self.assertSeals(run)
         with tempfile.TemporaryDirectory() as tmp:   # the message names no Opus, whatever the Conductor: line says
-            repo, run = make_run(tmp)
+            repo, run = make_run(tmp, marked=True)
             self.append(run, "Conductor: Sonnet 5.5\nJudge unreachable: quota\n")
             self.assertSealRefused(run, "opus", self.CONDUCTOR, self.UNATTENDED)
         with tempfile.TemporaryDirectory() as tmp:   # a run the queue started on Fable 5.2 needs no judge line
-            repo, run = make_run(tmp)
+            repo, run = make_run(tmp, marked=True)
             self.on_opus(run)
             self.assertSeals(run, "fable")
             self.assertNotIn("Judge", (run / "decisions.md").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:   # --plan still asks for the Conductor: line
-            repo, run = make_run(tmp)
+            repo, run = make_run(tmp, marked=True)
             replace(run / "decisions.md", "Conductor: Fable 5.2\n", "")
             for value in ("opus", "fable"):
                 plan = self.cli("--plan", str(run), unattended=value)
                 self.assertEqual((plan.returncode, plan.stdout.splitlines()), (1, [self.CONDUCTOR]))
 
     def test_unattended_seal_on_fable_needs_no_judge_line(self):
-        repo, run = make_run(self.tmp)   # <r3>
+        repo, run = make_run(self.tmp, marked=True)   # <r3>
         self.assertSealRefused(run, "opus", self.UNATTENDED)
         self.assertSeals(run, "fable")
         self.assertNotIn("Judge", (run / "decisions.md").read_text(encoding="utf-8"))
@@ -1611,14 +1622,14 @@ class CheckRunTest(unittest.TestCase):
     def test_only_unset_or_empty_is_attended_and_any_other_value_is_opus(self):
         for value in (None, ""):   # attended: as in 0.10.0
             with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.assertSealRefused(run, value, self.judge_message())
                 self.append(run, "Judge unreachable: Agent terminated early due to an API error\n")
                 self.assertSeals(run, value)
         for value in ("1", "0", "true", "yes", " 1", "Opus", "FABLE", "fable ", "sonnet"):   # a typo fails closed
             with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
-                repo, run = make_run(tmp)
+                repo, run = make_run(tmp, marked=True)
                 self.on_opus(run)
                 self.append(run, "Judge unreachable: Agent terminated early due to an API error\n")
                 self.assertSealRefused(run, value, self.UNATTENDED)
@@ -1734,7 +1745,7 @@ class CheckRunTest(unittest.TestCase):
         self.assertEqual(self.cli(str(run)).returncode, 0)
 
     def test_cli_plan_mode_ignores_missing_ledger(self):
-        repo, run = make_run(self.tmp)
+        repo, run = make_run(self.tmp, marked=True)
         (run / "ledger.md").unlink()
         self.assertEqual(self.cli("--plan", str(repo)).returncode, 0)
         self.assertEqual(self.cli(str(repo)).returncode, 1)
@@ -1948,6 +1959,283 @@ class SliceTest(unittest.TestCase):
 
 GB = 2 ** 30
 BAD_PARALLEL = "SWD_PARALLEL={!r} ignored: use a whole number of 1 or more, or none\n"
+
+
+class DependencyMarkerTest(unittest.TestCase):
+    NEEDS = "plan.md: needs exactly one line 'Schedule: by dependency' above its first '## ' heading"
+    KEEPS = "plan.md: this run was sealed under the wave rules and keeps them; remove the 'Schedule:' line"
+    SEALED = "Schedule sealed: by dependency"
+
+    def setUp(self):
+        import check_run
+        self.cr = check_run
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = self._tmp.name
+
+    def cli(self, *args):
+        env = {k: v for k, v in os.environ.items() if k != "SWD_UNATTENDED"}
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8", env=env)
+
+    def decisions(self, run):
+        return (run / "decisions.md").read_text(encoding="utf-8")
+
+    def amend(self, run, old, new):
+        replace(run / "plan.md", old, new)
+        with open(run / "decisions.md", "a", encoding="utf-8") as f:
+            f.write("Plan judged: the amended plan meets the criteria.\n")
+
+    def assertRefused(self, run, expected):
+        before = self.decisions(run)
+        for mode in ("--plan", "--seal"):
+            result = self.cli(mode, str(run))
+            self.assertEqual((result.returncode, result.stdout.splitlines()), (1, expected), mode)
+        self.assertEqual(self.decisions(run), before)
+
+    def test_a_first_seal_needs_exactly_one_marker_in_the_header(self):
+        for name, old, new in (("none", MARKER, ""),
+                               ("wrong value", MARKER, "Schedule: by wave\n"),
+                               ("twice", MARKER, MARKER + MARKER),
+                               ("a second, wrong one", MARKER, MARKER + "Schedule: by wave\n"),
+                               ("below the first heading", MARKER + "\n", ""),
+                               ("indented", MARKER, "    " + MARKER)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, marked=True)
+                replace(run / "plan.md", old, new)
+                if name == "below the first heading":
+                    replace(run / "plan.md", "## Tasks\n", "## Tasks\n" + MARKER)
+                self.assertRefused(run, [self.NEEDS])
+
+    def test_a_marked_seal_records_the_schedule_after_the_checksums(self):
+        repo, run = make_run(self.tmp, marked=True)
+        self.assertEqual(self.cli("--plan", str(run)).stdout, "")
+        for _ in range(2):   # the second is an unchanged plan sealed again
+            sealed = self.cli("--seal", str(run))
+            self.assertEqual(sealed.returncode, 0, sealed.stdout)
+            self.assertEqual([l.split(":")[0] for l in sealed.stdout.splitlines()], ["sealed plan.md", "sealed staffing.md"])
+            lines = self.decisions(run).splitlines()
+            self.assertEqual(lines[-1], self.SEALED)
+            self.assertTrue(lines[-2].startswith("Staffing checksum: "), lines)
+
+    def test_an_amendment_cannot_drop_the_marker(self):
+        repo, run = make_run(self.tmp, marked=True)
+        self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
+        self.amend(run, MARKER, "")
+        self.assertTrue(self.cr.by_dependency(run))
+        self.assertRefused(run, [self.NEEDS])
+
+    def test_an_amendment_cannot_add_the_marker(self):
+        repo, run = make_run(self.tmp)
+        self.cr.seal_plan(run)
+        self.assertNotIn(self.SEALED, self.decisions(run))
+        self.amend(run, "# Plan\n", "# Plan\n\n" + MARKER)
+        self.assertFalse(self.cr.by_dependency(run))
+        self.assertRefused(run, [self.KEEPS])
+
+    def test_a_run_sealed_under_the_wave_rules_seals_again_without_the_marker(self):
+        repo, run = make_run(self.tmp)
+        self.cr.seal_plan(run)
+        for amendment in (False, True):
+            if amendment:
+                self.amend(run, "First thing", "First thing, amended")
+            sealed = self.cli("--seal", str(run))
+            self.assertEqual(sealed.returncode, 0, sealed.stdout)
+            self.assertNotIn(self.SEALED, self.decisions(run))
+        self.assertEqual(self.cli("--plan", str(run)).stdout, "")
+
+    def test_by_dependency_reads_the_header_until_the_seal(self):
+        repo, run = make_run(self.tmp)
+        self.assertFalse(self.cr.by_dependency(run))
+        replace(run / "plan.md", "# Plan\n", "# Plan\n\n" + MARKER)
+        self.assertTrue(self.cr.by_dependency(run))
+        (run / "plan.md").unlink()
+        self.assertFalse(self.cr.by_dependency(run))
+
+    BARE = "Plan checksum: " + "0" * 64 + "\n"
+    STAFF = "Staffing checksum: " + "0" * 64 + "\n"
+
+    def test_a_schedule_line_outside_a_seal_block_does_not_move_a_wave_run(self):
+        line = self.SEALED + "\n"
+        for name, above, below in (("above the seal", line, ""),
+                                   ("after other text", "", "note\n" + line),
+                                   ("after a blank line", "", "\n" + line),
+                                   ("after a lone staffing line", "", "note\n" + self.STAFF + line),
+                                   ("two lines below a plan line", self.BARE + "note\n" + line, "")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp)
+                self.cr.seal_plan(run)
+                (run / "decisions.md").write_text(above + self.decisions(run) + below, encoding="utf-8")
+                self.assertFalse(self.cr.by_dependency(run))
+                self.amend(run, "# Plan\n", "# Plan\n\n" + MARKER)
+                self.assertRefused(run, [self.KEEPS])
+
+    def test_text_around_a_marked_seal_does_not_move_the_run_back(self):
+        repo, run = make_run(self.tmp, marked=True)
+        self.assertEqual(self.cli("--seal", str(run)).returncode, 0)
+        sealed = self.decisions(run)
+        for extra in (self.BARE, self.BARE + self.STAFF):
+            for text in (extra + sealed, sealed + extra):
+                (run / "decisions.md").write_text(text, encoding="utf-8")
+                self.assertTrue(self.cr.by_dependency(run), text)
+        (run / "decisions.md").write_text(self.BARE + self.SEALED + "\n", encoding="utf-8")   # a seal with no staffing line
+        self.assertTrue(self.cr.by_dependency(run))
+
+    # --- shared files (C2) ---------------------------------------------------------------------
+
+    def plan_of(self, run, *tasks, marked=True):
+        """Write a plan of (id, wave, files, depends) tasks."""
+        head = PLAN.split("### T1")[0]
+        body = "".join(f"### {i}: thing\n- Role: generalist-engineer\n- Wave: {w}\n- Files: {f}\n- Depends: {d}\n"
+                       f"- Check: `true`\n- Outcome: done\n- Trust boundary: no\n\n" for i, w, f, d in tasks)
+        (run / "plan.md").write_text((mark(head) if marked else head) + body, encoding="utf-8")
+
+    def shared(self, first, second, name="a.py"):
+        return f"plan.md: {first} and {second} both own {name} and neither depends on the other; say in Depends which goes first"
+
+    def test_tasks_sharing_a_file_must_be_ordered_by_depends(self):
+        repo, run = make_run(self.tmp, marked=True)
+        for waves in ((1, 1), (1, 2)):
+            with self.subTest(waves=waves):
+                self.plan_of(run, ("T1", waves[0], "a.py", "none"), ("T2", waves[1], "a.py, b.py", "none"))
+                self.assertEqual(self.cr.check_plan(run), [self.shared("T1", "T2")])
+        self.plan_of(run, ("T1", 1, "a.py", "none"), ("T2", 2, "a.py", "T1"))
+        self.assertEqual(self.cr.check_plan(run), [])
+
+    def test_the_order_may_go_through_other_tasks_in_either_direction(self):
+        repo, run = make_run(self.tmp, marked=True)
+        self.plan_of(run, ("T1", 3, "a.py", "T2"), ("T2", 2, "b.py", "T3"), ("T3", 1, "a.py, a.py", "none"))
+        self.assertEqual(self.cr.check_plan(run), [])
+
+    def test_a_cycle_or_an_unknown_dependency_is_reported_not_looped_on(self):
+        repo, run = make_run(self.tmp, marked=True)
+        self.plan_of(run, ("T1", 1, "a.py", "T2"), ("T2", 1, "b.py", "T1, T9"), ("T3", 1, "a.py", "none"))
+        problems = self.cr.check_plan(run)
+        self.assertIn(self.shared("T1", "T3"), problems)
+        self.assertIn("plan.md: T2 depends on T9, which does not exist", problems)
+        self.assertIn("plan.md: T1 depends on T2, which is not in an earlier wave", problems)
+
+    def test_an_older_run_keeps_the_per_wave_file_rule(self):
+        repo, run = make_run(self.tmp)
+        self.plan_of(run, ("T1", 1, "a.py", "none"), ("T2", 2, "a.py", "none"), marked=False)
+        self.assertEqual(self.cr.check_plan(run), [])
+        self.plan_of(run, ("T1", 1, "a.py", "none"), ("T2", 1, "a.py", "none"), marked=False)
+        self.assertEqual(self.cr.check_plan(run), ["plan.md: T1 and T2 both own a.py in wave 1"])
+
+    def test_a_marked_run_commits_per_task(self):
+        for mode in ("production", "prototype"):
+            with self.subTest(mode), tempfile.TemporaryDirectory() as tmp:
+                repo, run = make_run(tmp, mode=mode, marked=True)
+                self.assertEqual(self.cr.check_run(run, repo), [])
+                commit(repo, "W1: a wave", ["a.py"])
+                self.assertEqual(self.cr.check_run(run, repo),
+                                 ["commit 'W1: a wave': this run commits per task, as 'T<n>: <title>'"])
+
+    def test_plan_warns_about_a_large_task_without_failing(self):
+        names = ", ".join(f"f{i}.py" for i in range(21))
+        repo, run = make_run(self.tmp, marked=True)
+        for count, expected in ((20, []), (21, ["warning: plan.md: T1 lists 21 files; split it if it holds independent changes"])):
+            with self.subTest(count=count):
+                self.plan_of(run, ("T1", 1, ", ".join(names.split(", ")[:count]), "none"))
+                result = self.cli("--plan", str(run))
+                self.assertEqual((result.returncode, result.stdout, result.stderr.splitlines()), (0, "", expected))
+
+    def test_the_optional_focused_command_line_is_kept(self):
+        line = "- Focused command: `npx jest {tests}`\n"
+        tasks, problems = self.cr.parse_plan(PLAN.replace("- Depends: T1\n", "- Depends: T1\n" + line))
+        self.assertEqual((problems, [t["focused"] for t in tasks]), ([], [None, "`npx jest {tests}`"]))
+
+    # --- events, open agents and unfinished edits (C3) -------------------------------------------
+
+    def activity(self, run, *lines):
+        (run / "activity.md").write_text("".join(f"- 10:00:00 {l}\n" for l in lines), encoding="utf-8")
+
+    def test_the_new_events_are_accepted_by_the_finished_run_check(self):
+        repo, run = make_run(self.tmp)
+        replace(run / "activity.md", "- 10:05:00 return T1\n",
+                "- 10:01:00 start T1 generalist-engineer attempt 1\n- 10:02:00 checkpoint pass\n- 10:03:00 resume now\n- 10:05:00 return T1\n")
+        self.assertEqual(self.cr.check_run(run, repo), [])
+
+    def test_starts_counts_the_start_lines_of_one_task(self):
+        repo, run = make_run(self.tmp)
+        self.activity(run, "start T1 generalist-engineer", "start T10 generalist-engineer", "dispatch T1 generalist-engineer",
+                      "start T1 generalist-engineer attempt 2, checkpoint not due")
+        self.assertEqual([self.cr.starts(run, t) for t in ("T1", "T10", "T2")], [2, 1, 0])
+        (run / "activity.md").unlink()
+        self.assertEqual((self.cr.starts(run, "T1"), self.cr.open_agents(run)), (0, []))
+
+    def test_open_agents(self):
+        repo, run = make_run(self.tmp)
+        cases = (
+            (["start T1 generalist-engineer attempt 1", "dispatch T1 generalist-engineer (opus medium)"],
+             [("T1", "generalist-engineer")]),
+            (["dispatch T1 code-reviewer, security-reviewer", "verdict T1 code-reviewer pass"], [("T1", "security-reviewer")]),
+            (["dispatch final code-reviewer and security-reviewer", "dispatch final qa-engineer", "return final"],
+             [("final", "code-reviewer"), ("final", "security-reviewer"), ("final", "qa-engineer")]),
+            (["dispatch T1 generalist-engineer", "dispatch T1 code-reviewer", "return T1 report written"], [("T1", "code-reviewer")]),
+            (["dispatch T1 someone", "dispatch T2 backend-engineer", "return T1"], [("T2", "backend-engineer")]),
+            (["dispatch T1 someone"], [("T1", "agent")]),
+            (["dispatch scout the layout", "dispatch judge plan", "verdict judge holds"], [("scout", "scout")]),
+            (["dispatch plan architect", "fix T1 again", "commit T1", "return T9 backend-engineer"], [("plan", "architect")]),
+            (["dispatch T1 generalist-engineer", "resume after a crash", "dispatch T2 debugger"], [("T2", "debugger")]),
+            (["dispatch T1 docs-writer", "dispatch T2 judge", "return T1", "dispatch T1 docs-writer"],
+             [("T2", "judge"), ("T1", "docs-writer")]),
+        )
+        for lines, expected in cases:
+            with self.subTest(lines=lines):
+                self.activity(run, *lines)
+                self.assertEqual(self.cr.open_agents(run), expected)
+
+    def test_a_hidden_line_break_in_activity_cannot_fake_an_event(self):
+        repo, run = make_run(self.tmp)
+        for separator in ("\u2028", "\x0c", "\x85"):
+            with self.subTest(separator=repr(separator)):
+                self.activity(run, "dispatch T1 generalist-engineer", f"ruling x{separator}- 10:00:02 resume x",
+                              f"ruling y{separator}- 10:00:03 start T1 generalist-engineer")
+                self.assertEqual((self.cr.open_agents(run), self.cr.starts(run, "T1")),
+                                 ([("T1", "generalist-engineer")], 0))
+
+    def test_edits_names_both_paths_of_a_staged_rename(self):
+        repo, run = make_run(self.tmp)
+        subprocess.run(["git", "-C", str(repo), "mv", "a.py", "moved.py"], check=True)
+        self.activity(run)
+        self.assertEqual(self.cr.edits(run, repo, [{"id": "T1", "files": ["a.py"]}], {}),
+                         {"a.py": ["T1"], "moved.py": []})
+        self.assertEqual(self.cr.changed_files(repo), ["moved.py"])   # --task on older runs is as before
+
+    def test_edits_names_a_task_once_when_it_lists_a_file_twice(self):
+        repo, run = make_run(self.tmp)
+        (repo / "b.py").write_text("changed\n", encoding="utf-8")
+        self.activity(run)
+        self.assertEqual(self.cr.edits(run, repo, [{"id": "T2", "files": ["b.py", "b.py"]}], {}), {"b.py": ["T2"]})
+
+    def test_edits_names_who_holds_each_uncommitted_file(self):
+        repo, run = make_run(self.tmp)
+        tasks = [{"id": "T1", "files": ["a.py", "b.py"]}, {"id": "T2", "files": ["a.py"]}, {"id": "T3", "files": ["a.py", "b.py"]}]
+        rows = {"T1": {"status": "done", "attempts": 1}, "T2": {"status": "in-progress", "attempts": 1},
+                "T3": {"status": "todo", "attempts": 0}}
+        self.activity(run)
+        self.assertEqual(self.cr.edits(run, repo, tasks, rows), {})
+        for name in ("a.py", "b.py", "stray.txt"):
+            (repo / name).write_text("changed\n", encoding="utf-8")
+        self.assertEqual(self.cr.edits(run, repo, tasks, rows),
+                         {"a.py": ["T2"], "b.py": ["T1", "T3"], "stray.txt": []})   # b.py: no owner has started it
+        self.activity(run, "start T3 generalist-engineer")
+        self.assertEqual(self.cr.edits(run, repo, tasks, rows)["b.py"], ["T3"])
+
+    def test_being_edited(self):
+        repo, run = make_run(self.tmp)
+        self.activity(run, "dispatch T1 code-reviewer")
+        self.assertEqual(self.cr.being_edited(run, repo), [])
+        self.activity(run, "start T2 backend-engineer", "dispatch T1 code-reviewer")
+        (repo / "b.py").write_text("changed\n", encoding="utf-8")
+        (repo / "stray.txt").write_text("x\n", encoding="utf-8")
+        self.assertEqual(self.cr.being_edited(run, repo),
+                         ["b.py has uncommitted changes (T2)", "stray.txt has uncommitted changes (no task)", "T2 is being built"])
+
+    def test_being_edited_is_not_empty_when_git_cannot_be_read(self):
+        repo, run = make_run(self.tmp)
+        with tempfile.TemporaryDirectory() as not_a_repo:
+            self.assertEqual(self.cr.being_edited(run, Path(not_a_repo)), [f"{not_a_repo}: cannot read git status"])
 
 
 class CapTest(unittest.TestCase):
