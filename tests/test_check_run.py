@@ -82,6 +82,15 @@ ACTIVITY = """- 10:00:00 dispatch T1 generalist-engineer
 - 10:09:00 done all tasks complete
 """
 
+# A run that starts by dependency has one 'start' line per attempt, as check_run.py --start writes them.
+MARKED_ACTIVITY = """- 10:00:00 start T1 generalist-engineer attempt 1, checkpoint not due
+- 10:05:00 return T1
+- 10:06:00 start T2 backend-engineer attempt 1, checkpoint due, 1 uncovered
+- 10:07:00 return T2
+- 10:08:00 start T2 backend-engineer attempt 2, checkpoint not due
+- 10:09:00 done all tasks complete
+"""
+
 
 def git(repo, *args):
     subprocess.run(
@@ -161,7 +170,10 @@ def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None
     (run / "plan.md").write_text(mark(plan) if marked else plan, encoding="utf-8")
     (run / "ledger.md").write_text(LEDGER.split("| T2")[0] if single else LEDGER, encoding="utf-8")
     (run / "decisions.md").write_text("None.\n", encoding="utf-8")
-    (run / "activity.md").write_text(ACTIVITY.replace("- 10:06:00 dispatch T2 backend-engineer\n", "") if single else ACTIVITY, encoding="utf-8")
+    activity = MARKED_ACTIVITY if marked else ACTIVITY
+    if single:
+        activity = "".join(line for line in activity.splitlines(keepends=True) if " T2 " not in line)
+    (run / "activity.md").write_text(activity, encoding="utf-8")
     (run / "dashboard.html").write_text("<html></html>\n", encoding="utf-8")
     (run / "write-check.txt").write_text("edited\n", encoding="utf-8")
     # What swd-test.py recorded: each task's check failing and then passing, the suite after
@@ -2559,7 +2571,68 @@ class EvidenceRulesTest(unittest.TestCase):
 
     def test_a_start_line_counts_as_the_dispatch_line(self):
         repo, run = make_run(self.tmp, marked=True)
-        replace(run / "activity.md", "dispatch T2 backend-engineer", "start T2 backend-engineer attempt 1")
+        self.assertNotIn(" dispatch ", (run / "activity.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.cr.check_run(run, repo), [])
+
+    # --- the finished run's 'start' lines (C6) --------------------------------------------------
+
+    COUNT = ("ledger.md: T2 has {} attempts and activity.md has {} 'start' lines: every builder dispatch goes through "
+             "check_run.py --start")
+    HELD = "activity.md: T2 started while a checkpoint was held"
+    UNCOVERED = "evidence: T2 started on work no passing checkpoint covers"
+    FIRST = "start T2 backend-engineer attempt 1, checkpoint due, 1 uncovered"
+    SECOND = "- 10:08:00 start T2 backend-engineer attempt 2, checkpoint not due\n"
+
+    def test_every_attempt_needs_a_start_line(self):
+        repo, run = make_run(self.tmp, marked=True)
+        replace(run / "activity.md", self.SECOND, "")
+        self.assertEqual(self.cr.check_run(run, repo), [self.COUNT.format(2, 1)])
+        replace(run / "activity.md", self.FIRST, "dispatch T2 backend-engineer")
+        self.assertEqual(self.cr.check_run(run, repo), [self.COUNT.format(2, 0)])
+        replace(run / "ledger.md", "| done | 2 |", "| done | 0 |")   # done with no attempt recorded is still one
+        self.assertEqual(self.cr.check_run(run, repo), [self.COUNT.format(0, 0)])
+
+    def first_start(self, state, mode="production", records=()):
+        """check_run's problems when T2's first start recorded this state, with these checkpoint records."""
+        with tempfile.TemporaryDirectory() as tmp:
+            self.tmp = tmp
+            repo, run = make_run(tmp, mode=mode, marked=True)
+            replace(run / "activity.md", self.FIRST, f"start T2 backend-engineer attempt 1{state}")
+            for number, (code, extra) in enumerate(records, 1):
+                if extra is None:
+                    self.bare(run, f"checkpoint-{number:03d}", code)
+                else:
+                    self.record(repo, run, f"checkpoint-{number:03d}", code, kind="suite", **extra)
+            return self.cr.check_run(run, repo)
+
+    def test_a_first_start_past_the_checkpoint_bound_is_held(self):
+        for state, expected in (("due, 2 uncovered", []), ("due, 3 uncovered", [self.HELD]),
+                                ("due, 12 uncovered", [self.HELD])):
+            with self.subTest(state):
+                self.assertEqual(self.first_start(f", checkpoint {state}"), expected)
+
+    def test_a_first_start_on_dependencies_needs_a_checkpoint_that_covers_them(self):
+        passed, failed, moved = (0, {}), (1, {}), (0, {"after": "0" * 64})
+        named = ", checkpoint covered by checkpoint-001"
+        for name, state, records, expected in (
+                ("covered", named, [passed], []),
+                ("a failed one on this commit holds nothing", ", checkpoint failed", [], []),
+                ("not due", ", checkpoint not due", [passed], [self.UNCOVERED]),
+                ("no state", "", [passed], [self.UNCOVERED]),
+                ("an unknown state", ", checkpoint fine", [passed], [self.UNCOVERED]),
+                ("no such record", named, [], [self.UNCOVERED]),
+                ("a failed record", named, [failed, passed], [self.UNCOVERED]),
+                ("a record on moving files", named, [moved, passed], [self.UNCOVERED]),
+                ("a record with no files", named, [(0, None), passed], [self.UNCOVERED])):
+            with self.subTest(name):
+                self.assertEqual(self.first_start(state, records=records), expected)
+
+    def test_a_prototype_run_needs_no_checkpoint_at_a_start(self):
+        self.assertEqual(self.first_start(", checkpoint not due", mode="prototype"), [])
+
+    def test_an_older_run_needs_no_start_line(self):
+        repo, run = make_run(self.tmp)
+        replace(run / "activity.md", "return T1", "start T1 generalist-engineer attempt 9, checkpoint due, 9 uncovered")
         self.assertEqual(self.cr.check_run(run, repo), [])
 
     def test_an_older_run_answers_every_evidence_case_as_before(self):

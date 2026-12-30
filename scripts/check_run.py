@@ -3,6 +3,7 @@
 
     python3 check_run.py --plan <run_dir>      check spec.md, plan.md, the Kind line and, in a bug run, diagnosis.md and the 'Conductor:' line only (before the gate)
     python3 check_run.py --seal <run_dir>      check the plan, the Kind line and, in a bug run, diagnosis.md, the 'Plan judged:' line, staffing.md and, on a conductor other than Fable 5.2, the Fable judge's line and, in a run /swd:queue started, the judge's own verdict that the plan holds, then record the checksums of the plan and of staffing.md in decisions.md
+    python3 check_run.py --start T1 <run_dir>  before any builder dispatch: say whether the task may start and, if so, write its 'start' line to activity.md
     python3 check_run.py --task T1 <run_dir>   check a returned task's changes before review and, in a run that starts by dependency, its recorded full Check and, in a run /swd:queue started, a sealed plan
     python3 check_run.py <run_dir>             check a finished run (a sealed run is not asked for '## Outcome'; an unsealed one is) and, in a run /swd:queue started, a sealed plan
     python3 check_run.py --finish <run_dir>    check the run was delivered and cleaned up
@@ -21,6 +22,10 @@ Prints one problem per line. Exit 0 when there are none, 1 otherwise.
 The formats checked here are documented in standards/run-folder.md.
 """
 import argparse
+import collections
+import contextlib
+import datetime
+import errno
 import hashlib
 import itertools
 import os
@@ -64,12 +69,16 @@ SCHEDULE_SEAL = f"Schedule sealed: {MARKER}"
 MARKED_SEAL_RE = re.compile(r"^Plan checksum: [0-9a-f]{64}[ \t]*\n(?:Staffing checksum: [0-9a-f]{64}[ \t]*\n)?"
                             rf"{SCHEDULE_SEAL}[ \t]*$", re.M)
 FILES_WARNING = 20  # --plan warns about a task that lists more files than this
+HELD_AFTER = 3  # task commits without a checkpoint: from here on a due one holds every first start
 FIELD_RE = re.compile(r"^- (%s): (.*)$" % "|".join(TASK_FIELDS))
 TRUST_RE = re.compile(r"^- Trust boundary: (.*)$")
 FOCUSED_RE = re.compile(r"^- Focused command: (.*)$")
 TRUST_VALUE_RE = re.compile(r"yes \(.*\S.*\)")
 ACTIVITY_RE = re.compile(r"^- \d{2}:\d{2}:\d{2} (\S+)( .*)?$")
+START_DETAIL_RE = re.compile(rf" T\d+ (?:{'|'.join(sorted(BUILDERS))}) attempt \d+(?:, checkpoint .+)?")  # as --start writes it
 COMMIT_RE = re.compile(r"^([TW]\d+):")
+LEDGER_HEADER = ["Task", "Role", "Status", "Attempts"]
+LEDGER_LINE_RE = re.compile(r"\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|")
 
 
 def git_path(name):
@@ -618,15 +627,21 @@ def being_edited(run_dir, repo_dir):
     return lines + [f"{label} is being built" for label in building]
 
 
+def ancestors(history, sha):
+    """sha and every commit of history, {commit: (parents, ...)}, that it comes after."""
+    found, todo = set(), [sha]
+    while todo:
+        sha = todo.pop()
+        if sha in history and sha not in found:
+            found.add(sha)
+            todo += history[sha][0]
+    return found
+
+
 def fix_landed(history, failed_at):
     """history is {commit: (parents, task id or None)} up to the passing run. True when a commit after failed_at is
     for a task that had already committed by then."""
-    before, todo = set(), [failed_at]
-    while todo:
-        sha = todo.pop()
-        if sha in history and sha not in before:
-            before.add(sha)
-            todo += history[sha][0]
+    before = ancestors(history, failed_at)
     committed = {history[sha][1] for sha in before} - {None}
     return any(task in committed for sha, (_, task) in history.items() if sha not in before)
 
@@ -651,19 +666,32 @@ def task_history(run_dir, repo_dir, head, task_id):
     return history
 
 
-def rerun_problems(run_dir, repo_dir, task_id, full, unattended=None):
-    """C6: an earlier failure on the same files as the passing last full Check needs more than a second run."""
+def standing_failures(full):
+    """(F, the files of F's other edits that the last run still ran beside) for each earlier full record F on the same
+    files as the last one that did not pass and that C6's condition 1 does not clear."""
     import run_evidence
     last = full[-1]
     # however far back; a record with no 'Files:' says nothing about which files it ran on
-    failures = [r for r in full[:-1] if r["files"] and r["files"] == last["files"] and not run_evidence.passed(r)]
+    for failed in full[:-1]:
+        if failed["files"] and failed["files"] == last["files"] and not run_evidence.passed(failed):
+            beside = [name for name in failed["other"] if name in last["other"]]
+            if beside or not (failed["other"] and last["other_known"]):  # else what it ran beside is gone
+                yield failed, beside
+
+
+def beside_ids(other, names):
+    """The tasks a record's 'Other edits' gives for the named files, as one message names them."""
+    ids = dict.fromkeys(i for name in names for i in str(other[name]).split(", ") if i)
+    return ", ".join(ids) or "no task"
+
+
+def rerun_problems(run_dir, repo_dir, task_id, full, unattended=None):
+    """C6: an earlier failure on the same files as the passing last full Check needs more than a second run."""
+    last = full[-1]
     # only the user can allow a rerun, and a run nobody attends has no user to write the line
     lines = [] if unattended else (read(run_dir / "decisions.md") or "").split("\n")  # as in decision(): no hidden break
     problems, history = [], None
-    for failed in failures:
-        beside = [name for name in failed["other"] if name in last["other"]]
-        if failed["other"] and last["other_known"] and not beside:
-            continue  # what it ran beside is gone
+    for failed, beside in standing_failures(full):
         allowed = f"Rerun allowed: {failed['name'][:-len('.txt')]}, "
         if any(line.startswith(allowed) and line[len(allowed):].strip().lower() not in PLACEHOLDERS | {""} for line in lines):
             continue
@@ -690,8 +718,7 @@ def task_evidence(run_dir, repo_dir, task, unattended=None):
     if not run_evidence.passed(last):
         line = f"evidence: {task_id}'s last full Check did not pass {where}"
         if last["other"]:
-            ids = dict.fromkeys(i for value in last["other"].values() for i in str(value).split(", ") if i)
-            line += (f"; it ran beside uncommitted changes of {', '.join(ids) or 'no task'} ({', '.join(last['other'])}): "
+            line += (f"; it ran beside uncommitted changes of {beside_ids(last['other'], last['other'])} ({', '.join(last['other'])}): "
                      "run it again before any fix, once they are gone")
         problems.append(line)
     try:
@@ -737,6 +764,340 @@ def check_task(run_dir, repo_dir, task_id, unattended=None):
             problems.append(f"{name} changed, but no task owns it")
         elif name in task["files"] and report is not None and name not in claimed:
             problems.append(f"{name} changed, but is not listed under 'Files changed' in reports/{report_name}")
+    return problems
+
+
+def green(record):
+    """A marked run's record that counts as passing: with no 'Files:' lines, None == None would read as files that
+    stayed still."""
+    import run_evidence
+    return bool(record["files"]) and run_evidence.passed(record)
+
+
+def exits(run_dir, label):
+    """The exit code of each record of a label, as a run that goes by waves is judged."""
+    codes = []
+    for path in sorted((run_dir / "evidence").glob(f"{label}-[0-9]*.txt")):
+        match = re.search(r"^Exit: (-?\d+)\s*$", read(path) or "", re.M)
+        codes.append(int(match.group(1)) if match else None)
+    return codes
+
+
+def run_commits(run_dir, repo_dir):
+    """(HEAD, {commit: (parents, subject)} since the base), or None when they cannot be told."""
+    base = BASE_RE.search(read(run_dir / "decisions.md") or "")
+    if not base or not COMMIT_ID_RE.fullmatch(base.group(1)):
+        return None
+    try:
+        head = git(repo_dir, "rev-parse", "HEAD").strip()
+        log = git(repo_dir, "log", "--format=%x00%H%x00%P%x00%s", f"{base.group(1)}..HEAD")
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        return None
+    parts = log.split("\0")[1:]
+    return head, {sha: (parents.split(), subject.rstrip("\n")) for sha, parents, subject in zip(*[iter(parts)] * 3)}
+
+
+def why_not_committed(task_id, row, committed, holding, building):
+    """None when the task is committed: its row is done, it has its commit and nothing of it is being edited."""
+    if row["status"] != "done":
+        return f"its ledger row is {row['status']}"
+    if task_id not in committed:
+        return f"no '{task_id}:' commit since the base"
+    if task_id in holding:
+        return f"uncommitted changes in {holding[task_id]}"
+    return "it is being built" if task_id in building else None  # a fix started, its row not yet changed
+
+
+def checkpoint_state(run_dir, head, commits, tasks, why, task):
+    """(what the 'start' line says of checkpoints, how many task commits no passing one covers)."""
+    import run_evidence
+    found = run_evidence.records(run_dir, "checkpoint")
+    good = next((record for record in reversed(found) if green(record)), None)
+    covered = ancestors(commits, good["commit"]) if good else set()
+    matches = (COMMIT_RE.match(subject) for sha, (_, subject) in commits.items() if sha not in covered)
+    uncovered = {m.group(1) for m in matches if m and m.group(1).startswith("T")}
+    if found and not run_evidence.passed(found[-1]) and found[-1]["commit"] == head:
+        return "failed", len(uncovered)
+    # someone would build on work no checkpoint has seen
+    waiting = any(why[t["id"]] and not any(why.get(d, True) for d in t["depends"]) and uncovered.intersection(t["depends"])
+                  for t in tasks)
+    if waiting or found and not green(found[-1]):
+        return f"due, {len(uncovered)} uncovered", len(uncovered)
+    if good and task["depends"] and not uncovered.intersection(task["depends"]):
+        return f"covered by {good['name'][:-len('.txt')]}", len(uncovered)
+    return "not due", len(uncovered)
+
+
+def waits_for(run_dir, task_id):
+    """The tasks whose uncommitted changes this task's full Check has to be run again without, or None."""
+    import run_evidence
+    full = [r for r in run_evidence.records(run_dir, task_id) if r["kind"] == "full"]
+    if not full:
+        return None
+    other = full[-1]["other"]
+    if not run_evidence.passed(full[-1]):
+        return beside_ids(other, other) if other else None
+    for failed, beside in standing_failures(full):
+        if failed["other"]:  # one that failed alone is not cleared by waiting
+            return beside_ids(other, beside) if beside else beside_ids(failed["other"], failed["other"])
+    return None
+
+
+def activity_problems(run_dir, marked):
+    """Why activity.md cannot be trusted to show every agent at work. In a marked run each line must have its form, and
+    each 'start' or 'dispatch' must name what it opens: activity() and open_agents() skip any other."""
+    try:
+        text = (run_dir / "activity.md").read_bytes().decode("utf-8")  # not read(): it turns \r into a line break
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError):
+        return ["activity.md: cannot be read"]
+    problems = []
+    for number, line in enumerate(text.split("\n") if marked else [], 1):
+        match = ACTIVITY_RE.match(line)
+        if line and line.splitlines() != [line]:  # before the blank lines: strip() takes these characters for blanks
+            problems.append(f"activity.md line {number}: holds a carriage return or another hidden line separator")
+            continue
+        if not line.strip():
+            continue
+        event, detail = (match.group(1), match.group(2) or "") if match else (None, "")
+        if (event not in EVENTS or event == "dispatch" and not re.search(r"[^\s,]", detail)
+                or event == "start" and not START_DETAIL_RE.fullmatch(detail)):
+            problems.append(f"activity.md line {number}: expected '- HH:MM:SS <event> <detail>'")
+    return problems
+
+
+def read_ledger(text, ids):
+    """(rows, problems) of ledger.md for --start. ids are the plan's. parse_ledger passes over a line it does not take
+    for a row; here each line that is not blank must be the header, the separator or the one row of a task."""
+    problems, kept, listed = [], [], []
+    for number, line in enumerate(text.splitlines(), 1):
+        match = LEDGER_LINE_RE.fullmatch(line.strip())
+        row = [c.strip() for c in match.groups()] if match else []
+        known = row and (row[0] in ids or row == LEDGER_HEADER or all(re.fullmatch(":?-+:?", c) for c in row))
+        if line.strip() and not known:
+            problems.append(f"ledger.md line {number}: expected '| <task id> | <role> | <status> | <attempts> |' with a "
+                            "task of plan.md, the header or the separator")
+        elif known and row[0] in ids:
+            listed.append(row[0])
+        kept.append(line if known else "")  # a blank keeps parse_ledger's line numbers right
+    rows, found = parse_ledger("\n".join(kept))
+    problems += found + [f"ledger.md: {i} has {n} rows" for i, n in collections.Counter(listed).items() if n > 1]
+    return rows, problems or [f"ledger.md: no row for {i}" for i in ids if i not in rows]
+
+
+def place_problems(run_dir):
+    """Why decisions.md does not say for certain which worktree, branch and base commit are this run's. Any spacing
+    makes such a line, and so does one behind a hidden line break; decision() and BASE_RE would pass over them."""
+    lines = (read(run_dir / "decisions.md") or "").splitlines()
+    problems = []
+    for key in ("Worktree", "Base commit", "Branch"):
+        matches = (re.match(rf"[\s\ufeff]*{key}\s*:(.*)", line) for line in lines)
+        values = [m.group(1).strip() for m in matches if m]
+        if len(set(values)) > 1:
+            problems.append(f"decisions.md: has '{key}:' lines that differ: {', '.join(dict.fromkeys(values))}")
+    problems += [f"decisions.md: needs a line '{key}: ...'" for key in ("Worktree", "Branch") if decision(run_dir, key) is None]
+    work = decision(run_dir, "Worktree")
+    if not problems and not Path(work).is_dir():  # work_dir() would give the user's own copy
+        problems.append(f"decisions.md: the worktree {work} is not there")
+    return problems
+
+
+def start_reasons(run_dir, task_id):
+    """C4: (why task_id may not start now, the 'start' line to write when there is no reason)."""
+    tasks = load_plan(run_dir)[0]
+    task = next((t for t in tasks if t["id"] == task_id), None)
+    if task is None:
+        return [f"{task_id} is not in plan.md"], None
+    if not SEAL_RE.search(read(run_dir / "decisions.md") or ""):
+        return ["the plan is not sealed: no 'Plan checksum:' line in decisions.md"], None
+    problems = check_seal(run_dir)
+    if problems:
+        return problems, None
+
+    # Everything below is read from these. Unknown is not 'nothing', so whatever cannot be read refuses.
+    text = read(run_dir / "ledger.md")
+    rows, problems = ({}, ["missing ledger.md"]) if text is None else read_ledger(text, dict.fromkeys(t["id"] for t in tasks))
+    marked = by_dependency(run_dir)
+    problems += activity_problems(run_dir, marked)
+    mode, modes = run_mode(run_dir), re.findall(r"^Mode:", read(run_dir / "spec.md") or "", re.M)
+    if len(modes) > 1:
+        problems.append("spec.md: needs exactly one line 'Mode: quick', 'Mode: prototype' or 'Mode: production', "
+                        f"found {len(modes)}")
+    elif mode is None:  # not sealed, and read as 'not production' it would drop the checkpoints and wave suites
+        problems.append("spec.md: needs a line 'Mode: quick', 'Mode: prototype' or 'Mode: production'")
+    problems += place_problems(run_dir)
+    if problems:
+        return problems, None
+    work, branch = decision(run_dir, "Worktree"), decision(run_dir, "Branch")
+    repo_dir, history = Path(work), None
+    try:
+        top, ref = git(repo_dir, "rev-parse", "--show-toplevel", "--symbolic-full-name", "HEAD").rstrip("\n").rsplit("\n", 1)
+        # In a folder that is no worktree git answers for the project around it.
+        if not os.path.isabs(work) or not os.path.samefile(top, work) or ref != f"refs/heads/{branch}":
+            return [f"decisions.md: the worktree {work} is not the top of a git work tree on the branch {branch}"], None
+        # BASE_RE takes the first word of a value that says more
+        history = run_commits(run_dir, repo_dir) if COMMIT_ID_RE.fullmatch(decision(run_dir, "Base commit") or "") else None
+    except (OSError, subprocess.CalledProcessError, ValueError):  # not UTF-8, or no branch: git exits 0 on a tag named HEAD
+        pass  # history stays None
+    if history is None:
+        return [f"{repo_dir}: cannot read git history"], None
+    try:
+        held = edits(run_dir, repo_dir, tasks, rows)
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        return [f"{repo_dir}: cannot read git status"], None
+
+    head, commits = history
+    opened = open_agents(run_dir)
+    building = {label for label, agent in opened if agent in BUILDERS}
+    committed = {m.group(1) for m in (COMMIT_RE.match(subject) for _, subject in commits.values()) if m}
+    if not marked:  # a wave's commit is each of its tasks' commit
+        committed |= {t["id"] for t in tasks if f"W{t['wave']}" in committed}
+    holding = {}  # task id -> the first uncommitted file it holds
+    for name, ids in held.items():
+        for i in ids:
+            holding.setdefault(i, name)
+    why = {t["id"]: why_not_committed(t["id"], rows[t["id"]], committed, holding, building) for t in tasks}
+    reasons = []
+
+    working = [agent for label, agent in opened if label == task_id]
+    if working:
+        reasons.append(f"{task_id} is still being worked on: {', '.join(working)}")
+
+    if marked:
+        reasons += [f"{task_id} depends on {d}, which is not committed: {why.get(d, 'it is not in plan.md')}"
+                    for d in task["depends"] if why.get(d, True)]
+    elif any(t["wave"] is None for t in tasks):
+        reasons.append("plan.md: every task needs a wave number")
+    else:
+        here = f"{task_id} is in wave {task['wave']}, and "
+        reasons += [f"{here}{t['id']} of wave {t['wave']} is not committed: {why[t['id']]}"
+                    for t in tasks if t["wave"] < task["wave"] and why[t["id"]]]
+        if mode == "production":
+            for wave in sorted({t["wave"] for t in tasks if t["wave"] < task["wave"]}):
+                codes = exits(run_dir, f"wave-{wave}")
+                if not codes:
+                    reasons.append(f"{here}there is no wave-{wave} run")
+                elif codes[-1] != 0:
+                    reasons.append(f"{here}the last wave-{wave} run of the test suite did not pass")
+
+    mine = set(task["files"])
+    for other in tasks:
+        shared = next((name for name in other["files"] if name in mine), None)
+        if other is task or shared is None:
+            continue
+        status = rows[other["id"]]["status"]
+        if status in ("in-progress", "in-review"):
+            state = f"is {status}"
+        elif other["id"] in building:
+            state = "is being built"
+        elif other["id"] in holding:
+            state = "has uncommitted changes"
+        else:
+            continue
+        reasons.append(f"{task_id} shares {shared} with {other['id']}, which {state}")
+
+    cap = parallel_cap(os.environ)[0]
+    if cap is not None and len(opened) >= cap:
+        working = ", ".join(f"{label} {agent}" for label, agent in opened)
+        reasons.append(f"the cap is {cap} and {len(opened)} agents are working: {working}")
+
+    count = starts(run_dir, task_id)
+    line = f"start {task_id} {task['role']} attempt {count + 1}"
+    if not marked:
+        return reasons, line
+    state, uncovered = "not due", 0
+    if mode == "production":
+        state, uncovered = checkpoint_state(run_dir, head, commits, tasks, why, task)
+    # A fix or a resumed task is never held: a dirty tree and a held task would wait for each other.
+    if not count and not rows[task_id]["attempts"]:
+        if state.startswith("due"):
+            if not held and not building:
+                reasons.append("a checkpoint is due and nothing is being edited: run swd-test.py <run> checkpoint first")
+            if uncovered >= HELD_AFTER:
+                reasons.append(f"a checkpoint is due and {uncovered} task commits have none: "
+                               "start nothing new until it has run")
+        for other in tasks:
+            label = other["id"]
+            if label == task_id or rows[label]["status"] != "in-progress" or label in building:
+                continue
+            ids = waits_for(run_dir, label)
+            if ids:
+                reasons.append(f"{label}'s Check waits to run again without the uncommitted changes of {ids}: "
+                               "start nothing new until it has")
+    return reasons, f"{line}, checkpoint {state}"
+
+
+@contextlib.contextmanager
+def start_lock(run_dir):
+    """Hold the run's start lock: gives None, or why it could not be taken. The OS drops it when its holder dies, so
+    the file stays and says nothing by being there."""
+    fd = refused = None
+    try:
+        path = run_dir / "start.lock"
+        if path.is_symlink():
+            raise OSError("it is a link; remove it")
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        if fd is not None and error.errno in (errno.EAGAIN, errno.EACCES):  # EACCES is how Windows says it
+            refused = "another check_run.py --start of this run is working: run this one again once it has answered"
+        else:
+            refused = f"start.lock: cannot be locked: {error}"
+    try:
+        yield refused
+    finally:
+        if fd is not None:
+            if os.name == "nt" and refused is None:
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # closing alone may free it late
+            os.close(fd)
+
+
+def start_main(run_dir, task_id):
+    """--start: when nothing stands in the way, write the task's 'start' line, which takes its place at once.
+    Everything it decides on is read under the lock, or two calls could both say yes."""
+    with start_lock(run_dir) as refused:
+        reasons, line = ([refused], None) if refused else start_reasons(run_dir, task_id)
+        if not reasons:
+            path = run_dir / "activity.md"
+            before = read(path) or ""
+            try:
+                with open(path, "a", encoding="utf-8", newline="\n") as f:   # LF on Windows too
+                    # A last line with no newline would swallow this one, and the place would not be taken.
+                    f.write(("" if before.endswith("\n") or not before else "\n")
+                            + f"- {datetime.datetime.now():%H:%M:%S} {line}\n")
+            except OSError as error:
+                reasons = [f"activity.md: cannot be written: {error}"]
+            else:
+                print(f"{task_id} may start")
+                return 0
+    for reason in reasons:  # some quote a record or a file: one reason stays one line
+        print("".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in reason))
+    return 1
+
+
+def start_line_problems(task, lines, attempts, mode, checkpoints):
+    """C6 for one builder task of a finished run that starts by dependency. lines are its 'start' lines, in order."""
+    problems = []
+    if len(lines) < max(attempts, 1):
+        problems.append(f"ledger.md: {task['id']} has {attempts} attempts and activity.md has {len(lines)} 'start' lines: "
+                        "every builder dispatch goes through check_run.py --start")
+    if not lines:
+        return problems
+    # Only the first start is judged: what was in flight when a hold began may finish.
+    due = re.search(r" checkpoint due (\d{1,6}) uncovered$", lines[0])
+    if due and int(due.group(1)) >= HELD_AFTER:
+        problems.append(f"activity.md: {task['id']} started while a checkpoint was held")
+    elif mode == "production" and task["depends"] and not due and not lines[0].endswith(" checkpoint failed"):
+        named = re.search(r" checkpoint covered by (checkpoint-\d+)$", lines[0])
+        record = checkpoints.get(named.group(1)) if named else None
+        if not (record and green(record)):
+            problems.append(f"evidence: {task['id']} started on work no passing checkpoint covers")
     return problems
 
 
@@ -845,29 +1206,27 @@ def check_run(run_dir, repo_dir):
 
     # What swd-test.py recorded. The script writes these, so a failing run before a passing one is
     # proof the test came first, and a passing last run is proof the work passes now.
-    def exits(label):
-        codes = []
-        for path in sorted((run_dir / "evidence").glob(f"{label}-[0-9]*.txt")):
-            match = re.search(r"^Exit: (-?\d+)\s*$", read(path) or "", re.M)
-            codes.append(int(match.group(1)) if match else None)
-        return codes
-
     marked = by_dependency(run_dir)  # such a run's records say what kind they are and whether files moved
-
-    def green(record):  # with no 'Files:' lines, None == None would read as files that stayed still
-        return bool(record["files"]) and run_evidence.passed(record)
+    started, checkpoints = {}, {}
+    if marked:
+        for event, words in activity(run_dir):
+            if event == "start" and words:
+                started.setdefault(words[0], []).append(" ".join(words))
+        checkpoints = {r["name"][:-len(".txt")]: r for r in run_evidence.records(run_dir, "checkpoint")}
 
     for task in tasks:
         if task["role"] not in BUILDERS:
             continue
         if marked:
+            problems += start_line_problems(task, started.get(task["id"], []),
+                                            rows.get(task["id"], {}).get("attempts", 0), mode, checkpoints)
             found = run_evidence.records(run_dir, task["id"])
             full = [r for r in found if r["kind"] == "full"]
             first = next((i for i, r in enumerate(found) if r["kind"] == "full" and green(r)), None)
             red_first = first is not None and any(r["exit"] not in (0, None) for r in found[:first])
             green_last = bool(full) and green(full[-1])
         else:
-            codes = exits(task["id"])
+            codes = exits(run_dir, task["id"])
             red_first = 0 in codes and any(code not in (0, None) for code in codes[:codes.index(0)])
             green_last = codes[-1:] == [0]
         if not red_first:
@@ -879,11 +1238,11 @@ def check_run(run_dir, repo_dir):
     def passes(label):
         if marked:
             return [green(r) for r in run_evidence.records(run_dir, label)]
-        return [code == 0 for code in exits(label)]
+        return [code == 0 for code in exits(run_dir, label)]
 
     suites = ["final"]
     if marked:
-        if passes("checkpoint"):   # none is asked for by name; T6's 'start' rules say which work one had to cover
+        if passes("checkpoint"):   # none is asked for by name; the 'start' rules say which work one had to cover
             suites.insert(0, "checkpoint")
     elif mode == "production":
         waves = sorted({t["wave"] for t in tasks if t["wave"] is not None})
@@ -902,10 +1261,10 @@ def check_run(run_dir, repo_dir):
             problems.append("a Finding is not in .swd/findings.md: run swd-findings.py <run>")
             break
 
-    activity = read(run_dir / "activity.md")
-    if activity is not None:
+    timeline = read(run_dir / "activity.md")
+    if timeline is not None:
         events = []  # (event, detail)
-        for number, line in enumerate(activity.splitlines(), 1):
+        for number, line in enumerate(timeline.splitlines(), 1):
             if not line.strip():
                 continue
             match = ACTIVITY_RE.match(line)
@@ -1158,6 +1517,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--plan", action="store_true", help="check spec.md, plan.md and the Conductor line only")
     parser.add_argument("--seal", action="store_true", help="check the plan, the Plan judged line, staffing.md and, off Fable 5.2, the Fable judge's line and, in a run /swd:queue started, the judge's own verdict that the plan holds, then record the checksums of the plan and staffing.md")
+    parser.add_argument("--start", metavar="ID", help="say whether a task may start now and, if it may, write its 'start' line to activity.md")
     parser.add_argument("--task", metavar="ID", help="check a returned task's changes before review and, in a run that starts by dependency, its recorded full Check")
     parser.add_argument("--finish", action="store_true", help="check the run was delivered and cleaned up")
     parser.add_argument("--slice", metavar="WHO", help="print one role's part of plan.md: builder:T<n>, review:T<n>, review:final or qa")
@@ -1166,6 +1526,9 @@ def main(argv=None):
     parser.add_argument("--standards", metavar="ROLE", help="print one role's part of standards.md: " + ", ".join(STANDARDS_ROLES))
     parser.add_argument("path", nargs="?", type=Path, help="a run folder, or a project folder")
     args = parser.parse_args(argv)
+    if args.start is not None and (args.plan or args.seal or args.task is not None or args.finish or args.slice is not None
+                                   or args.cap or args.codegraph or args.standards is not None):
+        parser.error("--start takes no other mode")  # first: it is the one mode here that writes to activity.md
     if args.standards is not None:
         if args.plan or args.seal or args.task is not None or args.finish or args.slice is not None or args.cap or args.codegraph:
             print("--standards takes no other mode", file=sys.stderr)  # not parser.error: one line, not two
@@ -1194,6 +1557,8 @@ def main(argv=None):
     if run_dir is None or not run_dir.is_dir():
         print("no run folder found under .swd/runs/")
         return 1
+    if args.start is not None:
+        return start_main(run_dir, args.start)  # it finds the worktree itself, under its lock and with no fallback
     repo_dir = work_dir(run_dir, project_dir)  # git checks look at the run's worktree, not the user's copy
     # /swd:queue sets this to the model it started the run on; nothing in the run folder can change it.
     queue = os.environ.get("SWD_UNATTENDED", "")
