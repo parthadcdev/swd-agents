@@ -184,8 +184,10 @@ def make_run(tmp, mode="production", single=False, kind="change", diagnosis=None
         if mode == "production" and not marked:   # a run that starts by dependency is asked for no wave suite
             evidence["wave-1-001"] = 0
     (run / "evidence").mkdir()
+    checks = {"T1": " tests.test_a", "T2": " tests.test_b"}   # a task's record names its own Check, the others the suite
     for name, code in evidence.items():
-        (run / "evidence" / f"{name}.txt").write_text(f"Command: python3 -m unittest\nExit: {code}\nWhen: now\n---\noutput\n", encoding="utf-8")
+        command = "python3 -m unittest" + checks.get(name[:2], "")
+        (run / "evidence" / f"{name}.txt").write_text(f"Command: {command}\nExit: {code}\nWhen: now\n---\noutput\n", encoding="utf-8")
     (repo / ".swd" / "project.md").write_text("# Project notes\n\n## Commands\nTest command: `python3 -m unittest`\n", encoding="utf-8")
     (run / "reports" / "T1-generalist-engineer.md").write_text(BUILDER_REPORT, encoding="utf-8")
     if not single:
@@ -2287,11 +2289,12 @@ class EvidenceRulesTest(unittest.TestCase):
         return subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True,
                               encoding="utf-8", check=True).stdout.strip()
 
-    def record(self, repo, run, name, code=0, kind="full", files=None, after=None, other="{}", at=None):
-        """A record as swd-test.py writes one in a marked run, on T1's files as they are now unless told otherwise."""
+    def record(self, repo, run, name, code=0, kind="full", files=None, after=None, other="{}", at=None,
+               command="python3 -m unittest tests.test_a"):
+        """A record as swd-test.py writes one in a marked run: T1's Check, on its files as they are now, unless told otherwise."""
         files = files or self.ev.fingerprint(repo, ["a.py", "tests/test_a.py"])
         (run / "evidence" / f"{name}.txt").write_text(
-            f"Command: x\nExit: {code}\nWhen: now\nKind: {kind}\nCommit: {at or self.head(repo)}\nFiles: {files}\n"
+            f"Command: {command}\nExit: {code}\nWhen: now\nKind: {kind}\nCommit: {at or self.head(repo)}\nFiles: {files}\n"
             f"Files after: {after or files}\nOther edits: {other}\n---\noutput\n", encoding="utf-8")
 
     def task(self, repo, run):
@@ -2300,6 +2303,8 @@ class EvidenceRulesTest(unittest.TestCase):
     NONE = "evidence: T1 has no full Check recorded; run swd-test.py <run> T1"
     FAILED = "evidence: T1's last full Check did not pass (evidence/{})"
     CHANGED = "evidence: T1's files changed since its last full Check (evidence/{})"
+    OTHER = ("evidence: T1's last full Check did not run the plan's '- Check:' (evidence/{}); "
+             "run swd-test.py <run> T1")
     AGAIN = ("evidence: T1 failed (evidence/{}) and then passed on the same files (evidence/{}): "
              "running again does not clear a failure")
     COMMITTED = ("evidence: T1 failed (evidence/{}) and then passed on the same files (evidence/{}); "
@@ -2333,8 +2338,52 @@ class EvidenceRulesTest(unittest.TestCase):
         self.record(repo, run, "T1-001")
         (repo / "a.py").write_text("later\n", encoding="utf-8")
         self.assertEqual(self.task(repo, run), [self.CHANGED.format("T1-001.txt")])
-        (run / "evidence" / "T1-002.txt").write_text("Command: x\nExit: 1\nWhen: now\n---\n", encoding="utf-8")
-        self.assertEqual(self.task(repo, run), [self.FAILED.format("T1-002.txt"), self.CHANGED.format("T1-002.txt")])
+        (run / "evidence" / "T1-002.txt").write_text("Exit: 1\nWhen: now\n---\n", encoding="utf-8")
+        self.assertEqual(self.task(repo, run), [self.FAILED.format("T1-002.txt"), self.OTHER.format("T1-002.txt"),
+                                                self.CHANGED.format("T1-002.txt")])
+
+    def amend_check(self, run, check):
+        text = (run / "plan.md").read_text(encoding="utf-8")
+        (run / "plan.md").write_text(re.sub(r"- Check: .*", lambda _: f"- Check: {check}", text, count=1), encoding="utf-8")
+        self.cr.seal_plan(run)
+
+    def test_a_pass_of_a_check_the_plan_no_longer_has_does_not_count(self):
+        repo, run = self.run_of()
+        self.cr.seal_plan(run)
+        self.record(repo, run, "T1-001")
+        self.assertEqual(self.task(repo, run), [])
+        self.amend_check(run, "`python3 -m unittest tests.test_a tests.test_more`")
+        self.assertEqual(self.task(repo, run), [self.OTHER.format("T1-001.txt")])
+        new = "python3 -m unittest tests.test_a tests.test_more"
+        self.record(repo, run, "T1-002", kind="focused", command=new)   # a focused run is never the Check
+        self.assertEqual(self.task(repo, run), [self.OTHER.format("T1-001.txt")])
+        self.record(repo, run, "T1-003", command=new)
+        self.record(repo, run, "T1-004", kind="focused", command="x")
+        self.assertEqual(self.task(repo, run), [])
+
+    def test_a_record_that_names_no_command_does_not_count(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", command="")
+        self.assertEqual(self.task(repo, run), [self.OTHER.format("T1-001.txt")])
+        replace(run / "evidence" / "T1-001.txt", "Command: \n", "")
+        self.assertEqual(self.task(repo, run), [self.OTHER.format("T1-001.txt")])
+
+    def test_the_check_is_compared_as_swd_test_records_it(self):
+        repo, run = self.run_of()
+        env = {**os.environ, "SWD_PARALLEL": "none"}
+        for check in ("`echo ok`", "echo ok", "`  echo ok  `", '`echo "a: b" | grep b`'):
+            with self.subTest(check):
+                self.amend_check(run, check)
+                subprocess.run([sys.executable, str(SCRIPT.with_name("swd-test.py")), str(run), "T1"], check=True,
+                               capture_output=True, env=env)
+                self.assertEqual(self.task(repo, run), [])
+
+    def test_only_task_compares_the_command(self):
+        repo, run = self.run_of()
+        self.record(repo, run, "T1-001", code=1, command="old")
+        self.record(repo, run, "T1-002", command="old")
+        self.assertIn(self.OTHER.format("T1-002.txt"), self.task(repo, run))
+        self.assertEqual(self.cr.check_run(run, repo), [])   # committed before a legitimate amendment
 
     def test_task_reports_a_file_it_cannot_read(self):
         repo, run = self.run_of()
@@ -2490,7 +2539,7 @@ class EvidenceRulesTest(unittest.TestCase):
 
     def test_task_of_an_older_run_is_not_held_to_these_rules(self):
         repo, run = make_run(self.tmp)
-        self.record(repo, run, "T1-003", code=1)
+        self.record(repo, run, "T1-003", code=1, command="old")
         self.assertEqual(self.cr.check_task(run, repo, "T1"), [])
 
     def test_task_on_the_command_line(self):

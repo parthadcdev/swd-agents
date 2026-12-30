@@ -718,7 +718,8 @@ def rerun_problems(run_dir, repo_dir, task_id, full, unattended=None):
 
 
 def task_evidence(run_dir, repo_dir, task, unattended=None):
-    """C6, what --task asks of a run that starts by dependency: a passing full Check of the files as they are."""
+    """C6, what --task asks of a run that starts by dependency: a passing full run of the plan's
+    Check on the files as they are."""
     import run_evidence
     task_id = task["id"]
     full = [r for r in run_evidence.records(run_dir, task_id) if r["kind"] == "full"]
@@ -733,6 +734,10 @@ def task_evidence(run_dir, repo_dir, task, unattended=None):
             line += (f"; it ran beside uncommitted changes of {beside_ids(last['other'], last['other'])} ({', '.join(last['other'])}): "
                      "run it again before any fix, once they are gone")
         problems.append(line)
+    # the command as swd-test.py takes it from the plan, less the outer spaces a record's header does not keep
+    if last["command"] != task["check"].strip().strip("`").strip():
+        problems.append(f"evidence: {task_id}'s last full Check did not run the plan's '- Check:' {where}; "
+                        f"run swd-test.py <run> {task_id}")
     try:
         if run_evidence.fingerprint(repo_dir, task["files"]) != last["files"]:
             problems.append(f"evidence: {task_id}'s files changed since its last full Check {where}")
