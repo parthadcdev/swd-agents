@@ -108,12 +108,13 @@ to index the worktree: indexing is the user's decision.
 4. **Check that the task's Check passes.** In the review of one task, look at
    the task's last full record, the highest-numbered
    `evidence/T<n>-<number>.txt` whose `Kind:` line says `full`. When it has
-   `Exit: 0` and a `Files after:` line equal to its `Files:` line, the
-   principal has checked that it belongs to the files as they are: read it and
-   do not run the Check again, unless there is a reason, which goes in your
-   report under `## Check run again`. A non-empty `Other edits:` line can be
-   such a reason: the pass may have depended on another task's unfinished
-   edits. Otherwise, a record with no `Files:` line included, run the task's
+   `Exit: 0`, a `Files after:` line equal to its `Files:` line and a
+   `Command:` line that is the task's `- Check:` in your part of the plan,
+   without the backticks, the principal has checked that it belongs to the
+   files as they are: read it and do not run the Check again, unless there is
+   a reason, which goes in your report under `## Check run again`. A non-empty
+   `Other edits:` line can be such a reason: the pass may have depended on
+   another task's unfinished edits. Otherwise, a record with no `Files:` line included, run the task's
    check command yourself. In a review of the whole change never rely on a
    task's record, because a later task may have changed its files: run a Check
    yourself where you need its result. Any focused test may be run, with the

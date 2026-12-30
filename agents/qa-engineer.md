@@ -53,7 +53,9 @@ Your job is what a script cannot do.
 
 1. Read the latest `evidence/final-*.txt`. If its `Exit:` line is not 0, or it
    has a `Files:` line and its `Files after:` line differs from it, the verdict
-   is fail: say so and stop.
+   is fail: say so and stop. If it has a `Commit:` line that is not the commit
+   you are verifying (`git rev-parse HEAD`), the verdict is fail too: ask in
+   the finding for the `final` suite to be run again, and stop.
 2. Run the project's lint, type check and build, where the project has
    them (the project notes list the commands). These are the project's own
    commands, the first kind in step 5: run them as given. Any failure

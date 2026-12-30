@@ -575,12 +575,15 @@ else leaves the first exit standing.
 
     evidence: <T> has no full Check recorded; run swd-test.py <run> <T>
     evidence: <T>'s last full Check did not pass (evidence/<name>)
+    evidence: <T>'s last full Check did not run the plan's '- Check:' (evidence/<name>); run swd-test.py <run> <T>
     evidence: <T>'s files changed since its last full Check (evidence/<name>)
     evidence: <T>'s files cannot be read: <error>
     evidence: <T> failed (evidence/<F>) and then passed on the same files (evidence/<P>): running again does not clear a failure
 
 The second ends `; it ran beside uncommitted changes of <ids> (<files>): run it again before any fix, once they are gone`
-when the run had other edits. The last ends
+when the run had other edits. The third is printed whether that record passed
+or not, and when it has no `Command:` line. Only `--task` compares the
+command: `--start` and the finished-run check do not. The last ends
 `; run it again once <files> are committed` when it still ran beside them.
 
 **A pass on files that once failed** counts only with a cause on record: the
@@ -977,6 +980,19 @@ owned file never passes. The last line is
 
     exit <code> after running <n> timed-out suites alone (first exit <code>); recorded in evidence/<name>
 
+Below the `---` stands the end of what the command printed. After reruns a
+block follows for each suite run alone, passed or failed, in the order of the
+`Rerun alone:` lines:
+
+    ---
+    <the end of the first output>
+    --- alone: <path>
+    <the end of what that suite printed when run alone>
+
+Each output is cut by itself to its last 300 lines, so none pushes out the end
+of another. How a rerun ended is its `Rerun alone:` header, never a line in a
+block.
+
 ## Checker reports
 
 A checker report has a verdict line and a findings section:
@@ -1002,12 +1018,13 @@ a line.
 | Final QA | `reports/final-qa-engineer.md` |
 
 **Not running the Check again.** In the review of one task, when its last full
-record has `Exit: 0` and a `Files after:` line equal to its `Files:` line, the
-principal has checked it belongs to the files as they are: the code reviewer
-reads it and does not run the Check again unless there is a reason, which goes
-in the report under `## Check run again`. Otherwise it runs it. Any focused
-test may be run, with the command on the brief's `Run focused tests with:`
-line; with no such line, none. The code is read either way. A record with
+record has `Exit: 0`, a `Files after:` line equal to its `Files:` line and a
+`Command:` line that is the task's `- Check:` in the plan, without the
+backticks, the principal has checked it belongs to the files as they are: the
+code reviewer reads it and does not run the Check again unless there is a
+reason, which goes in the report under `## Check run again`. Otherwise it runs
+it. Any focused test may be run, with the command on the brief's
+`Run focused tests with:` line; with no such line, none. The code is read either way. A record with
 `First exit:` is a pass after a timeout rerun: read what timed out. A fix that
 changed no file fails.
 
