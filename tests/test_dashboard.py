@@ -57,6 +57,11 @@ STAFFING = """# Staffing
 """
 
 
+DEPENDENCY_LINE = ("Tasks start as soon as the tasks they depend on are committed. "
+                   "A wave shows how deep a task sits in the dependencies.")
+MARKED_PLAN = PLAN.replace("Test command:", "Schedule: by dependency\nTest command:")
+
+
 def load():
     spec = importlib.util.spec_from_file_location("swd_dashboard", SCRIPT)
     module = importlib.util.module_from_spec(spec)
@@ -260,6 +265,30 @@ class DashboardTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), str((self.run_dir / "dashboard.html").resolve()))
                 self.assertIn("T2", (self.run_dir / "dashboard.html").read_text(encoding="utf-8"))
+
+    def test_a_marked_run_says_how_its_tasks_start(self):
+        checksum = f"Plan checksum: {'a' * 64}\n"
+        cases = {
+            "unsealed, marker in the header": (MARKED_PLAN, None),
+            "sealed marked": (PLAN, checksum + "Schedule sealed: by dependency\n"),
+            "sealed marked with staffing": (PLAN, f"{checksum}Staffing checksum: {'b' * 64}\nSchedule sealed: by dependency\n"),
+        }
+        for name, (plan, decisions) in cases.items():
+            with self.subTest(name):
+                (self.run_dir / "plan.md").write_text(plan, encoding="utf-8")
+                if decisions:
+                    (self.run_dir / "decisions.md").write_text(decisions, encoding="utf-8")
+                page = self.dash.render(self.run_dir)
+                self.assertEqual(page.count(DEPENDENCY_LINE), 1)
+                self.assertLess(page.index("tasks done"), page.index(DEPENDENCY_LINE))
+                self.assertLess(page.index(DEPENDENCY_LINE), page.index('class="bar"'))
+
+    def test_a_run_by_waves_has_no_dependency_line(self):
+        self.assertNotIn(DEPENDENCY_LINE, self.dash.render(self.run_dir))
+        # The seal decides: a marker added to the plan of a run sealed by waves changes nothing.
+        (self.run_dir / "plan.md").write_text(MARKED_PLAN, encoding="utf-8")
+        (self.run_dir / "decisions.md").write_text(f"Plan checksum: {'a' * 64}\n", encoding="utf-8")
+        self.assertNotIn(DEPENDENCY_LINE, self.dash.render(self.run_dir))
 
     def test_cli_missing_run_folder_is_an_error_not_a_traceback(self):
         result = self.cli(str(self.run_dir / "nope"))

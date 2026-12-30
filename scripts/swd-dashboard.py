@@ -20,7 +20,7 @@ import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_run import ACTIVITY_RE, decision, parse_ledger, parse_plan, read, run_mode  # noqa: E402
+from check_run import ACTIVITY_RE, by_dependency, decision, parse_ledger, parse_plan, read, run_mode  # noqa: E402
 
 REFRESH_SECONDS = 2
 MAX_WATCH_SECONDS = 12 * 60 * 60  # an abandoned run must not leave a process behind forever
@@ -160,6 +160,11 @@ def render(run_dir):
     )
     checkers = f'\n<p class="summary">{checkers}</p>' if checkers else ""
 
+    schedule = (
+        '\n<p class="summary">Tasks start as soon as the tasks they depend on are committed. '
+        'A wave shows how deep a task sits in the dependencies.</p>' if by_dependency(run_dir) else ""
+    )
+
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">{refresh}
@@ -167,7 +172,7 @@ def render(run_dir):
 <body><main>
 <h1>{esc(run_dir.name)}</h1>
 <p class="summary"><span class="badge">{esc(run_mode(run_dir) or "mode not set")}</span>
-<span class="badge">{state}</span>{conductor_badge} {done} of {len(tasks)} tasks done</p>{checkers}
+<span class="badge">{state}</span>{conductor_badge} {done} of {len(tasks)} tasks done</p>{schedule}{checkers}
 <div class="bar" role="progressbar" aria-valuenow="{percent}" aria-valuemin="0" aria-valuemax="100"
  aria-label="Tasks done"><div style="width:{percent}%"></div></div>
 {board}

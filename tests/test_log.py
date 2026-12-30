@@ -53,10 +53,20 @@ class LogTest(unittest.TestCase):
         self.assertIn("ruling café — naïve", self.activity.read_bytes().decode("utf-8"))
 
     def test_every_check_run_event_is_accepted(self):
-        for event in ("dispatch", "return", "verdict", "commit", "fix", "replan", "ruling", "wave-done", "blocked", "done"):
+        for event in ("dispatch", "return", "verdict", "commit", "fix", "replan", "ruling", "wave-done", "blocked", "done", "checkpoint", "resume"):
             with self.subTest(event=event):
                 self.assertEqual(self.log(str(self.run_dir), event, "x").returncode, 0)
-        self.assertEqual(len(self.lines()), 10)
+        self.assertEqual(len(self.lines()), 12)
+
+    def test_start_is_refused_and_nothing_is_written(self):
+        for before in (None, "- 10:00:00 dispatch T1 generalist-engineer\n"):
+            with self.subTest(before=before):
+                if before:
+                    self.activity.write_text(before, encoding="utf-8")
+                result = self.log(str(self.run_dir), "start", "T1", "generalist-engineer")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stderr, "'start' is written only by check_run.py --start\n")
+                self.assertEqual(self.activity.read_text(encoding="utf-8") if self.activity.exists() else None, before)
 
     def test_unknown_event_is_rejected(self):
         result = self.log(str(self.run_dir), "finished", "T1")
